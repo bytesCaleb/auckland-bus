@@ -1,0 +1,206 @@
+{
+ "now": 1796337025796,
+ "notices": [
+  {
+   "id": "1c3d6a38-f6fb-46c7-814d-5e62dea83b8a",
+   "effect": "SIGNIFICANT_DELAYS",
+   "cause": "TECHNICAL_PROBLEM",
+   "from": 1796313480000,
+   "until": 1796381940000,
+   "count": 1,
+   "lines": [
+    {
+     "route": "E-W",
+     "type": 2,
+     "color": "97C93D"
+    }
+   ],
+   "en": {
+    "title": "East West line delays",
+    "text": "There are delays to East West line because of a track issue between Penrose and Ōtāhuhu stations.\n\nCheck Live Departures or digital screens at stations before you board."
+   },
+   "zh": {
+    "title": "东西线列车延误",
+    "text": "由于彭罗斯站和奥塔胡胡站之间的轨道出现问题，东西线列车运行出现延误。\n\n上车前，请查看实时发车信息或车站的电子显示屏。"
+   }
+  },
+  {
+   "id": "a915c5b2-fa0b-4689-82b8-e2370f706746",
+   "effect": "SIGNIFICANT_DELAYS",
+   "cause": "TECHNICAL_PROBLEM",
+   "from": 1796313480000,
+   "until": 1796381940000,
+   "count": 1,
+   "lines": [
+    {
+     "route": "S-C",
+     "type": 2,
+     "color": "D52923"
+    }
+   ],
+   "en": {
+    "title": "South City line delays",
+    "text": "There are delays to South City line because of a track issue between Penrose and Ōtāhuhu stations.\n\nCheck Live Departures or digital screens at stations before you board."
+   },
+   "zh": {
+    "title": "南城线延误",
+    "text": "由于彭罗斯站和奥塔胡胡站之间的轨道出现问题，南城线列车运行出现延误。\n\n上车前，请查看实时发车信息或车站的电子显示屏。"
+   }
+  },
+  {
+   "id": "0bc72053-eff7-419a-8063-3940b11e0e40",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796064240000,
+   "until": 1796364000000,
+   "count": 1,
+   "lines": [
+    {
+     "route": "BIRK",
+     "type": 4,
+     "color": "00B1BF"
+    }
+   ],
+   "en": {
+    "title": "Stop skipped: Te Onewa Northcote Point",
+    "text": "Birkenhead Ferry services will not stop at Te Onewa Northcote Point at all times, until 7:00pm on Friday 4 December, because of ferry terminal maintenance.\n\nCheck Live Departures before you travel to see if your ferry will be affected. Use Journey Planner to find other travel options."
+   },
+   "zh": {
+    "title": "跳过站点：Te Onewa Northcote Point",
+    "text": "由于渡轮码头正在进行维护，伯肯黑德渡轮服务在12月4日星期五晚上7:00之前将不会在Te Onewa Northcote Point停靠。\n\n出行前请查看“实时出发信息”，以确认您的渡轮是否会受到影响。请使用“行程规划”功能查找其他出行方案。"
+   }
+  },
+  {
+   "id": "7d23bad7-3d4f-41bd-833e-687f1fc7588a",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796548800000,
+   "until": 1796554740000,
+   "count": 1,
+   "lines": [
+    {
+     "route": "E-W",
+     "type": 2,
+     "color": "97C93D"
+    }
+   ],
+   "en": {
+    "title": "Station closed - Henderson Station",
+    "text": "Henderson Station is closed from 10:20pm because of a planned power outage. The station will be closed, and some services will be impacted. Power will be restored before the first services begin on the following day.\nThe following E-W services will be impacted:\n• The 9:03pm, 9:33pm and 10:03pm service going to Swanson will skip Henderson Station. Customers travelling to Henderson on these services will need to get off at Sunnyvale and take an RBW bus to Henderson Station. Customers travelling to Swanson from Henderson Station can take an RBW bus which will stop at Sturges Rd, Rānui and Swanson. \n• The 10:23pm service going to Manukau will skip Henderson Station. Customers on this service travelling to Henderson will need to get off at Sturges Rd and take an RBW bus which will take them to Henderson Station. Customers travelling to Manukau from Henderson Station will need to take an RBW and RBE bus service."
+   },
+   "zh": {
+    "title": "车站关闭——Henderson Station",
+    "text": "由于计划性停电，Henderson Station将于晚上10点20分起关闭。该站将暂停运营，部分列车班次将受到影响。电力将在次日首班列车发车前恢复。\n以下东西向列车将受到影响：\n• 晚上9:03、9:33和10:03开往斯旺森（Swanson）的列车将不经停亨德森站（Henderson Station）。 乘坐这些班次前往亨德森（Henderson）的乘客，需在桑尼维尔（Sunnyvale）站下车，然后换乘RBW公交车前往亨德森站（Henderson Station）。从亨德森站（Henderson Station）前往斯旺森（Swanson）的乘客，可乘坐RBW公交车，该车将在斯图尔吉斯路（Sturges Rd）、拉努伊（Rānui）和斯旺森（Swanson）停靠。\n• 晚上10点23分开往马努考（Manukau）的列车将跳过亨德森站（Henderson Station）。乘坐该班次前往亨德森的乘客需在斯图尔斯路（Sturges Rd）下车，换乘RBW公交车前往亨德森站。从亨德森站前往马努考的乘客需换乘RBW和RBE公交车。"
+   }
+  },
+  {
+   "id": "189ebf01-30f1-4846-98f6-54c89543f083",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796548800000,
+   "until": 1796554740000,
+   "count": 1,
+   "lines": [
+    {
+     "route": "O-W",
+     "type": 2,
+     "color": "00AEEF"
+    }
+   ],
+   "en": {
+    "title": "Station closed - Henderson Station",
+    "text": "Henderson Station is closed from 10:20pm because of a planned power outage and some services will be impacted. Power will be restored before the first services begin on the following day.\nThe following O-W services will be impacted:\n• The 9:37pm, 10:07pm and 10:37pm services going to Henderson will terminate at Sunnyvale Station. Customer can take an RBO bus from here to continue to Henderson Station.\n• The 10:41pm service to Newmarket will start at Sunnyvale Station. Customers at Henderson will have to take an RBO bus from Henderson to Newmarket."
+   },
+   "zh": {
+    "title": "车站关闭——Henderson Station",
+    "text": "由于计划停电，Henderson Station将于晚上10点20分起关闭，部分列车班次将受到影响。电力将在次日首班列车发车前恢复。\n以下 O-W 服务将受到影响：\n• 晚上9:37、10:07和10:37开往亨德森（Henderson）的列车将在桑尼维尔站（Sunnyvale Station）终到。乘客可在此换乘RBO巴士继续前往亨德森站（Henderson Station）。\n• 晚上10:41开往纽马克特（Newmarket）的班次将从桑尼维尔站（Sunnyvale Station）发车。亨德森站（Henderson）的乘客需乘坐RBO巴士从亨德森前往纽马克特。"
+   }
+  },
+  {
+   "id": "713ddb43-d456-4709-837b-10ff373827ee",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796632200000,
+   "until": 1796813940000,
+   "count": 3,
+   "lines": [
+    {
+     "route": "S-C",
+     "type": 2,
+     "color": "D52923"
+    }
+   ],
+   "en": {
+    "title": "Night works: South City line",
+    "text": "The South City line is closed between Pukekohe and Puhinui after 9:30pm on Monday 7 December because of overnight maintenance works. Trains will run between Manukau and Newmarket through the city centre stations on the South City line. RBS buses will be available along the closed section of the line, visit Train Line Status for timetable information or use Journey Planner to plan your journey."
+   },
+   "zh": {
+    "title": "夜间施工：南城线",
+    "text": "由于夜间维护作业，南城线将于12月7日（星期一）晚上9:30后暂停普克科赫至普希努伊区间的运营。 列车将在马努考（Manukau）和纽马克特（Newmarket）之间运行，途经南城线市中心各车站。RBS公交车将沿该线路停运路段提供服务，请访问“列车运行状态”页面查看时刻表信息，或使用“行程规划”工具规划您的行程。"
+   }
+  },
+  {
+   "id": "54403a33-1ee7-440b-8940-0b6df3b449c0",
+   "effect": "STOP_MOVED",
+   "cause": "CONSTRUCTION",
+   "from": 1796634000000,
+   "until": 1796655600000,
+   "count": 1,
+   "lines": [],
+   "en": {
+    "title": "Stops skipped: Multiple Routes - Queen Street, City Centre",
+    "text": "There are overnight roadworks on Queen Street in City Centre on the following dates:\nBetween Monday 30 November to Friday 4 December and 7 December to 8 December, between 10pm and 4am.\nBuses will not stop at:\n• Stop 7021 - Stop D Te Waihorotiu Station\n• Stop 7054 - Wellesley Street\nUse Journey Planner to find other stops nearby."
+   },
+   "zh": {
+    "title": "跳过的站点：多条线路——Queen Street、City Centre",
+    "text": "以下日期，City Centre的Queen Street将进行夜间道路施工：\n11月30日（星期一）至12月4日（星期五）以及12月7日至12月8日，晚上10点至凌晨4点。\n公交车不会在以下地点停靠：\n• 7021号站——Stop D Te Waihorotiu Station\n• 7054号站——Wellesley Street\n使用“行程规划”功能查找附近的其他站点。"
+   }
+  },
+  {
+   "id": "d8525b50-c813-4cd3-add4-90ba5d7e4d57",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796724000000,
+   "until": 1796813940000,
+   "count": 2,
+   "lines": [
+    {
+     "route": "E-W",
+     "type": 2,
+     "color": "97C93D"
+    }
+   ],
+   "en": {
+    "title": "Night works: East West line",
+    "text": "The East West line is closed between Swanson and Waitematā after 11pm on Tuesday 8 December because of overnight maintenance works. Trains will still run between Maungawhau and Manukau. RBW buses will be available along the closed section of the line, visit Train Line Status for timetable information or use Journey Planner to plan your journey."
+   },
+   "zh": {
+    "title": "夜间施工：东西线",
+    "text": "由于夜间维护作业，东西线将于12月8日（星期二）晚上11点后在斯旺森（Swanson）至怀特马塔（Waitematā）区间暂停运营。 Maungawhau 至 Manukau 区段的列车仍将照常运行。RBW 公交车将在线路封闭路段提供接驳服务，请访问“列车运行状态”页面查看时刻表信息，或使用“行程规划”工具规划您的行程。"
+   }
+  },
+  {
+   "id": "0fa58f2c-407a-4ea2-840d-14de09fa14e2",
+   "effect": "MODIFIED_SERVICE",
+   "cause": "MAINTENANCE",
+   "from": 1796724000000,
+   "until": 1796813940000,
+   "count": 2,
+   "lines": [
+    {
+     "route": "O-W",
+     "type": 2,
+     "color": "00AEEF"
+    }
+   ],
+   "en": {
+    "title": "Night works: Onehunga West line",
+    "text": "The Onehunga West line is closed between Henderson and Newmarket after 11pm on Tuesday 8 December because of overnight maintenance works. Trains will still run between Newmarket and Onehunga. RBO buses will be available along the closed section of the line, visit Train Line Status for timetable information or use Journey Planner to plan your journey."
+   },
+   "zh": {
+    "title": "夜间施工：奥内洪加西线",
+    "text": "由于夜间维护作业，奥内洪加西线将于12月8日（星期二）晚上11点后在亨德森至纽马克特区间暂停运营。纽马克特至奥内洪加区间列车仍将照常运行。RBO公交车将在该线路停运路段提供接驳服务，请访问“列车运行状态”页面查看时刻表信息，或使用“行程规划”工具规划您的行程。"
+   }
+  }
+ ]
+}

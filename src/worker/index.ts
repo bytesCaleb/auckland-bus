@@ -1,5 +1,5 @@
 import { candidates, merge, parseRoutes, parseStopTrips, parseTripUpdates, type RouteInfo, type StopTrip, type TripUpdate } from './departures';
-import { fnv, parseAlerts, protect, relevant, splitLines, unprotect, type Alert } from './notices';
+import { citywide, fnv, parseAlerts, protect, relevant, splitLines, unprotect, type Alert } from './notices';
 import { parsePlaces, parsePlans, parseWalk } from './plans';
 import { local, ymd } from './time';
 import { parseStopTimes, parseTrip, tripView } from './trips';
@@ -32,6 +32,7 @@ export default {
     try {
       if (url.pathname === '/api/stops') return await stops(env);
       if (url.pathname === '/api/departures') return await departures(url, env, ctx);
+      if (url.pathname === '/api/notices') return await notices(url, env, ctx);
       if (url.pathname === '/api/trip') return await trip(url, env, ctx);
       if (url.pathname === '/api/plan') return await plan(url, ctx);
       if (url.pathname === '/api/places') return await places(url, ctx);
@@ -125,6 +126,47 @@ async function resolve(env: Env, code: string): Promise<string | null> {
   if (!res.ok) throw new Upstream('resolve ' + res.status);
   const body = await res.json<{ data?: Array<{ id?: string; attributes?: { stop_code?: string } }> }>();
   return body.data?.find((s) => s.attributes?.stop_code === code)?.id ?? null;
+}
+
+/**
+ * The notices for the whole region (trains, ferries, bus changes across many routes), in effect or starting within
+ * a week: the notices page shows them to a phone that has not said where it is. Shared at the edge for 5 minutes.
+ */
+async function notices(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const key = new Request(url.origin + '/api/notices');
+  const hit = await caches.default.match(key);
+  if (hit) return json(fresh(await hit.text()));
+  const now = Date.now();
+  const [routes, alerts] = await Promise.all([routesOf(env), alertsOf(env, now, 7 * 86_400_000)]);
+  const list = citywide(alerts, (r) => routes.get(r)?.type, now).slice(0, 12);
+  const chinese = await toChinese(env, ctx, list.map((w) => w.alert));
+  const body = JSON.stringify({
+    now,
+    notices: list.map((w, i) => ({
+      id: w.alert.id,
+      effect: w.alert.effect,
+      cause: w.alert.cause,
+      from: w.alert.from,
+      until: w.until,
+      count: w.count,
+      lines: linesOf(w.alert.routes, routes),
+      en: { title: w.alert.header, text: w.alert.desc },
+      zh: chinese[i],
+    })),
+  });
+  ctx.waitUntil(caches.default.put(key, json(body, 200, { 'cache-control': 'public, max-age=300' })));
+  return json(body);
+}
+
+/** The lines a notice names, once each as on the signs, trains and ferries first; at most six. */
+function linesOf(ids: string[], routes: Map<string, RouteInfo>): Array<{ route: string; type: number; color: string | null }> {
+  const seen = new Map<string, { route: string; type: number; color: string | null }>();
+  for (const id of ids) {
+    const r = routes.get(id);
+    if (r && !seen.has(r.short)) seen.set(r.short, { route: r.short, type: r.type, color: r.color });
+  }
+  const order = (t: number) => (t === 2 ? 0 : t === 4 ? 1 : 2);
+  return [...seen.values()].sort((a, b) => order(a.type) - order(b.type)).slice(0, 6);
 }
 
 /** "lat,lon" inside the Auckland region, or null. */
@@ -264,7 +306,7 @@ async function tripUpdates(env: Env, trips: string[]): Promise<Map<string, TripU
 
 let alertCache: { until: number; body: unknown } | null = null;
 
-async function alertsOf(env: Env, now: number): Promise<Alert[]> {
+async function alertsOf(env: Env, now: number, ahead = 0): Promise<Alert[]> {
   if (!alertCache || alertCache.until < now) {
     try {
       const res = await at(env, '/realtime/legacy/servicealerts', 120);
@@ -275,7 +317,7 @@ async function alertsOf(env: Env, now: number): Promise<Alert[]> {
       if (!alertCache) return [];
     }
   }
-  return parseAlerts(alertCache.body, now);
+  return parseAlerts(alertCache.body, now, ahead);
 }
 
 interface Chinese {

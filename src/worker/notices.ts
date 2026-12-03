@@ -6,6 +6,8 @@ export interface Alert {
   cause: string;
   header: string;
   desc: string;
+  /** When the period in effect began, or when the next one begins; null when AT gives no start. */
+  from: number | null;
   until: number | null;
   stops: string[];
   routes: string[];
@@ -36,8 +38,8 @@ interface RawAlert {
   description_text?: Translated;
 }
 
-/** Alerts in effect now. */
-export function parseAlerts(body: unknown, now: number): Alert[] {
+/** Alerts in effect now and, given ahead (milliseconds), those whose next period starts within it. */
+export function parseAlerts(body: unknown, now: number, ahead = 0): Alert[] {
   const entity = (body as { response?: { entity?: unknown } } | null)?.response?.entity;
   if (!Array.isArray(entity)) return [];
   const sec = now / 1000;
@@ -46,10 +48,12 @@ export function parseAlerts(body: unknown, now: number): Alert[] {
     const item = e as { id?: unknown; alert?: RawAlert } | null;
     const a = item?.alert;
     if (!a || typeof item?.id !== 'string') continue;
-    const periods = Array.isArray(a.active_period) ? a.active_period : [];
-    const active = periods.length === 0 || periods.some((p) => num(p.start, 0) <= sec && sec <= num(p.end, Infinity));
-    if (!active) continue;
-    const last = periods.length ? Math.max(...periods.map((p) => num(p.end, Infinity))) : Infinity;
+    const periods = (Array.isArray(a.active_period) ? a.active_period : []).map((p) => ({ start: num(p.start, 0), end: num(p.end, Infinity) }));
+    const current = periods.find((p) => p.start <= sec && sec <= p.end);
+    const next = periods.filter((p) => p.start > sec).sort((x, y) => x.start - y.start)[0];
+    if (periods.length && !current && !(next && next.start * 1000 <= now + ahead)) continue;
+    const begins = current ?? next;
+    const last = periods.length ? Math.max(...periods.map((p) => p.end)) : Infinity;
     const stops: string[] = [];
     const routes: string[] = [];
     for (const ie of Array.isArray(a.informed_entity) ? a.informed_entity : []) {
@@ -62,6 +66,7 @@ export function parseAlerts(body: unknown, now: number): Alert[] {
       cause: String(a.cause ?? ''),
       header: english(a.header_text),
       desc: english(a.description_text),
+      from: begins && begins.start > 0 ? begins.start * 1000 : null,
       until: Number.isFinite(last) ? last * 1000 : null,
       stops,
       routes,
@@ -79,6 +84,49 @@ export function relevant(alerts: Alert[], stopIds: Set<string>, routeIds: Set<st
     return i < 0 ? ORDER.length : i;
   };
   return alerts.filter((a) => a.stops.some((s) => stopIds.has(s)) || a.routes.some((r) => routeIds.has(r))).sort((a, b) => rank(a) - rank(b));
+}
+
+export interface Wide {
+  alert: Alert;
+  /** Notices with the same title for the same lines, as for works on several nights. */
+  count: number;
+  until: number | null;
+}
+
+const WIDE_ORDER = ['NO_SERVICE', 'SIGNIFICANT_DELAYS', 'REDUCED_SERVICE', 'MODIFIED_SERVICE', 'DETOUR', 'STOP_MOVED'];
+
+/**
+ * What matters across the region: trains and ferries, and the bus changes AT itself calls "Multiple Routes" (its
+ * other bus notices are about one suburb). The same title for the same lines is listed once, through the one in
+ * effect or else the first to start. Those in effect come first, the worst first, then the rest by when they start.
+ */
+export function citywide(alerts: Alert[], typeOf: (route: string) => number | undefined, now: number): Wide[] {
+  const groups = new Map<string, Wide>();
+  const live = (a: Alert) => a.from === null || a.from <= now;
+  for (const a of alerts) {
+    const wide = a.routes.some((r) => typeOf(r) === 2 || typeOf(r) === 4) || /multiple routes/i.test(a.header);
+    if (!wide) continue;
+    const key = a.header + '|' + [...new Set(a.routes)].sort().join(',');
+    const g = groups.get(key);
+    if (!g) {
+      groups.set(key, { alert: a, count: 1, until: a.until });
+      continue;
+    }
+    g.count++;
+    g.until = g.until === null || a.until === null ? null : Math.max(g.until, a.until);
+    const better = live(a) ? !live(g.alert) : !live(g.alert) && (a.from ?? 0) < (g.alert.from ?? 0);
+    if (better) g.alert = a;
+  }
+  const rank = (w: Wide) => {
+    const i = WIDE_ORDER.indexOf(w.alert.effect);
+    return i < 0 ? WIDE_ORDER.length : i;
+  };
+  return [...groups.values()].sort((x, y) => {
+    const lx = live(x.alert);
+    const ly = live(y.alert);
+    if (lx !== ly) return lx ? -1 : 1;
+    return lx ? rank(x) - rank(y) : (x.alert.from ?? 0) - (y.alert.from ?? 0);
+  });
 }
 
 const SUFFIX =

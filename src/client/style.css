@@ -903,6 +903,28 @@ html.big .chip {
   font-weight: 500;
 }
 
+.n-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 2px;
+}
+
+.n-lines .chip,
+html.big .n-lines .chip {
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+html.big .n-lines .chip {
+  height: 24px;
+  font-size: 14px;
+  line-height: 24px;
+}
+
 .notice .chev {
   transition: transform 200ms var(--ease);
 }

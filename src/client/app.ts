@@ -28,6 +28,10 @@ interface Notice {
   until: number | null;
   en: { title: string; text: string };
   zh: { title: string; text: string } | null;
+  /** For the notices of the whole region: when it starts, how many with the same title, and the lines it names. */
+  from?: number | null;
+  count?: number;
+  lines?: Array<{ route: string; type: number; color: string | null }>;
 }
 
 interface Payload {
@@ -350,6 +354,7 @@ function makeFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
 
 const clockFormat = makeFormat({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const dayFormat = makeFormat({ month: 'numeric', day: 'numeric' });
+const weekFormat = makeFormat({ weekday: 'short' });
 const clock = (ms: number) => clockFormat.format(ms);
 
 function day(ms: number): string {
@@ -822,18 +827,29 @@ function untilText(ms: number): string {
   return ms - Date.now() < 18 * 3_600_000 ? clock(ms) : day(ms);
 }
 
+/** When something starts: 今天 22:20, 明天 22:20, or 12月6日 周日 22:20. */
+function startText(ms: number): string {
+  const d = day(ms);
+  const label = d === day(Date.now()) ? '今天' : d === day(Date.now() + DAY) ? '明天' : d + ' ' + weekFormat.format(ms);
+  return label + ' ' + clock(ms) + ' 起';
+}
+
 function noticeRow(n: Notice, where: string[] = []): string {
   const title = n.zh?.title || n.en.title;
   const text = n.zh?.text || n.en.text;
+  // Something not started yet says when it starts; something in effect, until when.
+  const when = n.from && n.from > Date.now() ? startText(n.from) : n.until ? '至 ' + untilText(n.until) : '';
   // The translated title already says what happened; the label is for notices still in English.
-  const tags = [where.join('、'), n.zh ? '' : EFFECT[n.effect], CAUSE[n.cause], n.until ? '至 ' + untilText(n.until) : ''].filter(Boolean).join(' · ');
+  const tags = [where.join('、'), n.zh ? '' : EFFECT[n.effect], CAUSE[n.cause], when, n.count && n.count > 1 ? '共 ' + n.count + ' 次' : ''].filter(Boolean).join(' · ');
+  const lines = (n.lines ?? []).map((l) => chip(l.route, l.color)).join('');
   const original = n.zh
     ? '<button type="button" class="link" data-original>英文原文</button><div class="original" hidden><p>' + esc(n.en.title) + '</p>' +
       (n.en.text ? '<p>' + esc(n.en.text) + '</p>' : '') + '</div>'
     : '';
   return (
     '<details class="notice"><summary><span class="lead">' + icon('triangle-alert') + '</span>' +
-    '<span class="t"><span class="nm">' + esc(title) + '</span>' + (tags ? '<span class="meta">' + esc(tags) + '</span>' : '') + '</span>' +
+    '<span class="t"><span class="nm">' + esc(title) + '</span>' + (lines ? '<span class="n-lines">' + lines + '</span>' : '') +
+    (tags ? '<span class="meta">' + esc(tags) + '</span>' : '') + '</span>' +
     icon('chevron-down', 'chev') + '</summary><div class="body">' + (text ? '<p>' + esc(text) + '</p>' : '') + original + '</div></details>'
   );
 }
@@ -1247,22 +1263,54 @@ function paintNoticeList(): void {
   const box = document.getElementById('nlist');
   if (!box) return;
   const base = basis();
+  let html: string;
   if (!base) {
-    box.innerHTML = locateRow('显示附近站点的通知');
-    return;
-  }
-  const head = fallbackHead(base);
-  const list = nearbyNotices();
-  const loading = !ready || homeCodes.some((c) => {
-    const b = boards.get(c);
-    return !b || (!b.data && !b.failed);
-  });
-  if (!list.length) {
+    // Nothing to go on: what is happening across the region.
+    void loadWide();
+    const list = wide.list;
+    html =
+      locateRow('显示附近站点的通知') + '<div class="gt">全奥克兰</div><div class="card">' +
+      (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">近期没有火车和渡轮的停运或调整</p>' : wide.failed ? '<p class="empty">通知暂时取不到</p>' : skeletonRows(3)) +
+      '</div>';
+  } else {
+    const head = fallbackHead(base);
+    const list = nearbyNotices();
+    const loading = !ready || homeCodes.some((c) => {
+      const b = boards.get(c);
+      return !b || (!b.data && !b.failed);
+    });
     const none = base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知';
-    box.innerHTML = head + '<div class="card">' + (loading ? skeletonRows(3) : '<p class="empty">' + none + '</p>') + '</div>';
-    return;
+    html =
+      head + '<div class="card">' +
+      (list.length ? list.map((x) => noticeRow(x.n, x.where)).join('') : loading ? skeletonRows(3) : '<p class="empty">' + none + '</p>') +
+      '</div>';
   }
-  box.innerHTML = head + '<div class="card">' + list.map((x) => noticeRow(x.n, x.where)).join('') + '</div>';
+  // Painted again only when something changed, so a notice opened to read stays open.
+  if (box.dataset.html === html) return;
+  box.innerHTML = html;
+  box.dataset.html = html;
+}
+
+/** The notices of the whole region, for a phone that has not said where it is. */
+let wide: { list: Notice[] | null; tried: number; failed: boolean } = { list: null, tried: 0, failed: false };
+let wideBusy = false;
+
+async function loadWide(): Promise<void> {
+  // Every 5 minutes at most (the site shares them that long), and 30 seconds after a failure.
+  if (wideBusy || Date.now() - wide.tried < (wide.failed ? 30_000 : 5 * MINUTE)) return;
+  wideBusy = true;
+  wide.tried = Date.now();
+  try {
+    const res = await fetch('/api/notices');
+    if (!res.ok) throw new Error('notices ' + res.status);
+    const body = (await res.json()) as { notices?: Notice[] };
+    wide = { list: Array.isArray(body.notices) ? body.notices : [], tried: wide.tried, failed: false };
+  } catch {
+    wide.failed = true;
+  } finally {
+    wideBusy = false;
+  }
+  if (view.v === 'notices') paintNoticeList();
 }
 
 // ---- a place

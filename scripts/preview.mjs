@@ -57,6 +57,9 @@ await bundle({ entryPoints: ['src/worker/plans.ts'], bundle: true, format: 'esm'
 const { parsePlaces, parsePlans } = await import(pathToFileURL(resolve('.wrangler/plans.mjs')).href);
 const PLAN = JSON.parse(await readFile('test/fixtures/plan.json', 'utf8'));
 const PLACES = JSON.parse(await readFile('test/fixtures/places.json', 'utf8'));
+// Real notices for the whole region with their Chinese, as /api/notices sent them; moved by whole days to the page's
+// clock, so their times of day stay as they were.
+const WIDE = JSON.parse(await readFile('test/fixtures/wide.json', 'utf8'));
 
 /** The two saved routes from Botany Town Centre into the city, moved in time so the first one's bus leaves at anchor. */
 function plansAt(anchor) {
@@ -197,6 +200,12 @@ async function open(name, size, o = {}) {
   await context.route('**/api/places*', (route) => {
     const q = new URL(route.request().url()).searchParams.get('q') ?? '';
     return route.fulfill({ json: { places: parsePlaces(/[\u3400-\u9fff]/.test(q) ? PLACES.zh : PLACES.en) } });
+  });
+  await context.route('**/api/notices', async (route) => {
+    const now = await pageNow();
+    const days = Math.round((now - WIDE.now) / 86_400_000) * 86_400_000;
+    const move = (t) => (t === null ? null : t + days);
+    return route.fulfill({ json: { now, notices: WIDE.notices.map((n) => ({ ...n, from: move(n.from), until: move(n.until) })) } });
   });
   await context.route('https://api.open-meteo.com/**', (route) => route.fulfill({ json: WEATHER, headers: { 'access-control-allow-origin': '*' } }));
   const shot = async (label) => {

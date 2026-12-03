@@ -12,8 +12,10 @@ Cloudflare's free plan.
   it there would overrun the free plan's CPU time, so the phone does). `/api/departures?code=&id=` merges the stop's
   timetable with live trip updates and the notices that affect it, shared for 15 seconds between everyone looking
   at the same stop. `/api/trip?id=` gives one trip's stops with timetable times (cached for hours) and the latest stop
-  AT reports for it, also shared for 15 seconds. Each notice goes through DeepL once, a line at a time with street and
-  stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
+  AT reports for it, also shared for 15 seconds. `/api/notices` lists what is happening across the region: trains and
+  ferries, and the bus changes AT itself calls Multiple Routes, in effect or starting within a week, the same title
+  for the same lines once, shared for five minutes. Each notice goes through DeepL once, a line at a time with street
+  and stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
   between two points in the region and keeps only those on AT's services, shared at the edge for a minute;
   `/api/places?q=` finds addresses and places by name through Transitous, in Chinese where OpenStreetMap has it,
   kept a day. Requests to Transitous name the app and a contact address, as its usage policy asks.
@@ -26,7 +28,8 @@ Cloudflare's free plan.
   while one is set.
 - Without a position (refused, slow, or not asked for yet, as often in WeChat) the home page and the notices show the
   stops near the phone's last known position, kept on the phone for 30 days, else the stops looked at last, else a
-  few popular places; route search offers the last position as a start.
+  few popular places (the notices page: the notices for the whole region); route search offers the last position as
+  a start.
 - `src/client/places.json`: Chinese place names, each one taken from a source (mostly Chinese Wikipedia) and
   approved by the maintainer, with the AT stop-name words that find its stops.
 

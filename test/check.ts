@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { POPULAR, build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
 import placesData from '../src/client/places.json';
 import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
-import { parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
+import { citywide, parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
 import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
 import { serviceTime } from '../src/worker/time';
 import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/trips';
@@ -131,6 +131,38 @@ check('notices: in effect now, about this stop or its routes, closures first', (
     now,
   );
   assert.deepEqual(relevant(alerts, new Set(['s1']), new Set(['70-205'])).map((a) => a.id), ['closed', 'detour']);
+});
+
+check('notices for the whole region: trains, ferries and "Multiple Routes", a week ahead, several nights once', () => {
+  const t = now / 1000;
+  const H = 3600;
+  const en = (text: string) => ({ translation: [{ language: 'en', text }] });
+  const alert = (id: string, effect: string, start: number, end: number, header: string, routes: string[]) => ({
+    id,
+    alert: { effect, active_period: [{ start, end }], header_text: en(header), informed_entity: routes.map((route_id) => ({ route_id })) },
+  });
+  const body = {
+    response: {
+      entity: [
+        alert('bus', 'DETOUR', t - H, t + H, 'Detour: Route 70 - Lake Road', ['70-205']),
+        alert('delays', 'SIGNIFICANT_DELAYS', t - H, t + 2 * H, 'East West line delays', ['E-W-201']),
+        alert('works1', 'MODIFIED_SERVICE', t + 24 * H, t + 30 * H, 'Night works: South City line', ['S-C-201']),
+        alert('works2', 'MODIFIED_SERVICE', t + 48 * H, t + 54 * H, 'Night works: South City line', ['S-C-201']),
+        alert('ferry', 'NO_SERVICE', t + 2 * H, t + 5 * H, 'Cancelled: Birkenhead ferry', ['BIRK-240']),
+        alert('city', 'STOP_MOVED', t + 3 * H, t + 9 * H, 'Stops skipped: Multiple Routes - Queen Street, City Centre', ['70-205', '75-205']),
+        alert('far', 'NO_SERVICE', t + 240 * H, t + 264 * H, 'Station closed - Henderson Station', ['E-W-201']),
+      ],
+    },
+  };
+  const types: Record<string, number> = { 'E-W-201': 2, 'S-C-201': 2, 'BIRK-240': 4, '70-205': 3, '75-205': 3 };
+  const alerts = parseAlerts(body, now, 7 * 86_400_000);
+  assert.ok(!alerts.some((a) => a.id === 'far'), 'more than a week ahead');
+  assert.equal(alerts.find((a) => a.id === 'works1')?.from, (t + 24 * H) * 1000);
+  assert.ok(!parseAlerts(body, now).some((a) => a.id === 'ferry'), 'without ahead, only what is in effect');
+  const wide = citywide(alerts, (r) => types[r], now);
+  assert.deepEqual(wide.map((w) => w.alert.id), ['delays', 'ferry', 'city', 'works1']);
+  assert.equal(wide.find((w) => w.alert.id === 'works1')?.count, 2);
+  assert.equal(wide.find((w) => w.alert.id === 'works1')?.until, (t + 54 * H) * 1000);
 });
 
 const places = placesData as Place[];
