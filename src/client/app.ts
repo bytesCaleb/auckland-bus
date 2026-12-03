@@ -1,5 +1,5 @@
 import placesData from './places.json';
-import { drawPlan, type PlanMap } from './map';
+import { canMap, drawPlan, type PlanMap } from './map';
 import { boardAndDest, inAuckland, minutes, ordered, ridden, rides, stepsOf, type Order, type Plan, type PlanStop, type RideLeg, type Step } from './plan';
 import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
 import { IMPLIED, due, eta, finished, progress, span, type AlertKey, type Progress, type TripData, type WatchState } from './trip';
@@ -301,6 +301,8 @@ let geoWatch = -1;
 let hereAt = 0;
 /** When the position was last kept on the phone. */
 let lastKept = 0;
+/** The stops whose card has faded in once already: a card drawn again does not fade in again. */
+const shownCards = new Set<string>();
 let pickQuery = '';
 let pickRows: Spot[] = [];
 let pickRemote: { q: string; list: Array<Spot & { what: string }> | null } = { q: '', list: null };
@@ -434,15 +436,47 @@ function skeletonDeps(n: number): string {
   return '<div class="dep sk-row"><span class="chip sk-chip"></span><span class="dest"><span class="sk w60"></span><span class="sk w40"></span></span><span class="sk w48"></span></div>'.repeat(n);
 }
 
+/** The 全部 N 班车 row of a stop card while its departures load, so the card does not grow when they come. */
+const SK_MORE = '<div class="more"><span class="sk w40"></span></div>';
+
 function skeletonRows(n: number): string {
   return '<div class="row sk-row"><span class="lead"><span class="sk dot"></span></span><span class="t"><span class="sk w60"></span><span class="sk w40"></span></span></div>'.repeat(n);
 }
 
-function skeletonCard(i: number): string {
+function skeletonCard(): string {
   return (
-    '<section class="card sc rise" style="--i:' + i + '"><div class="sc-head"><span class="sk dot"></span><span class="t"><span class="sk w60"></span><span class="sk w40"></span></span></div>' +
-    '<div class="sc-deps">' + skeletonDeps(3) + '</div></section>'
+    '<section class="card sc"><div class="sc-head"><span class="sk dot"></span><span class="t"><span class="sk w60"></span><span class="sk w40"></span></span></div>' +
+    '<div class="sc-deps">' + skeletonDeps(3) + SK_MORE + '</div></section>'
   );
+}
+
+/**
+ * Brings a list up to date in place: rows whose HTML has not changed stay as they are, so nothing flickers and their
+ * animations go on; the others are replaced, added, moved or removed. Each row is a single element with a key.
+ */
+function patchRows(box: HTMLElement, rows: Array<[string, string]>): void {
+  const old = new Map<string, HTMLElement>();
+  for (const el of Array.from(box.children) as HTMLElement[]) if (el.dataset.k !== undefined) old.set(el.dataset.k, el);
+  const tpl = document.createElement('template');
+  const kept = new Set<Element>();
+  let at: Element | null = box.firstElementChild;
+  for (const row of rows) {
+    const key = row[0];
+    const html = row[1];
+    let el = old.get(key);
+    if (!el || el.dataset.h !== html) {
+      tpl.innerHTML = html;
+      const made = tpl.content.firstElementChild as HTMLElement | null;
+      if (!made) continue;
+      made.dataset.k = key;
+      made.dataset.h = html;
+      el = made;
+    }
+    if (el === at) at = at.nextElementSibling;
+    else box.insertBefore(el, at);
+    kept.add(el);
+  }
+  for (const el of Array.from(box.children)) if (!kept.has(el)) el.remove();
 }
 
 function credit(withWeather: boolean): string {
@@ -868,7 +902,8 @@ function renderHome(): void {
     '<a class="band-btn" href="/n">' + icon('megaphone', 'n') + '<span>公告</span><i class="dot" id="ndot" hidden></i></a>' +
     '<button type="button" class="cancel" id="cancel">取消</button></div></header>' +
     '<div class="page"><div id="lists"><nav class="seg" role="tablist">' + segButton('near', '附近站点') + segButton('recent', '最近看过') + '</nav>' +
-    '<section id="near"' + (seg === 'near' ? '' : ' hidden') + '></section><section id="recent"' + (seg === 'recent' ? '' : ' hidden') + '></section></div>' +
+    '<section id="near"' + (seg === 'near' ? '' : ' hidden') + '><div id="near-head"></div><div id="near-body"></div></section><section id="recent"' +
+    (seg === 'recent' ? '' : ' hidden') + '></section></div>' +
     '<section id="results" hidden></section>' + credit(true) + '</div>';
   const input = document.getElementById('q') as HTMLInputElement;
   const clear = document.getElementById('clear') as HTMLButtonElement;
@@ -988,83 +1023,97 @@ function baseCodes(b: Basis): string[] {
   return nearby(stops, b.lat, b.lon, 3).map((x) => x.stop.code);
 }
 
-/** The line above stops shown without a position now: what they are, and a button to look again. */
-function fallbackHead(b: Basis): string {
-  if (!b || b.kind === 'here') return '';
+/**
+ * The line above the stops: where they are from, and a button to find the phone again. It stays when the position
+ * comes, only its words change, so the stops below do not move.
+ */
+function nearHead(b: Basis): string {
+  if (!b) return '';
+  const label = b.kind === 'here' ? '我的位置' : b.kind === 'last' ? '上次的位置 · ' + ago(b.at) : '最近看过';
   return (
-    '<div class="gt gt-row"><span>' + (b.kind === 'last' ? '上次的位置 · ' + ago(b.at) : '最近看过') + '</span>' +
+    '<div class="gt gt-row"><span>' + label + '</span>' +
     '<button type="button" class="gt-act" data-locate' + (locating ? ' disabled' : '') + '>' + icon('locate-fixed') + '<span>' + (locating ? '正在定位…' : '定位') + '</span></button></div>'
   );
 }
 
-function paintNear(): void {
-  const box = document.getElementById('near');
-  if (!box) return;
-  const b = basis();
-  if (!b) {
-    homeCodes = [];
-    const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
-    box.innerHTML = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
-    return;
-  }
-  const head = fallbackHead(b);
-  if (!ready) {
-    homeCodes = [];
-    box.innerHTML = head + [0, 1, 2].slice(0, b.kind === 'recent' ? b.codes.length : 3).map((i) => skeletonCard(i)).join('');
-    return;
-  }
-  if (b.kind === 'recent') {
-    homeCodes = b.codes;
-    box.innerHTML = head + b.codes.map((c, i) => stopCard(byCode.get(c) as Stop, undefined, i)).join('');
-    void refreshHome(false);
-    return;
-  }
-  const list = nearby(stops, b.lat, b.lon, 15);
-  if (!list.length) {
-    homeCodes = [];
-    box.innerHTML = head + '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
-    return;
-  }
-  const top = list.slice(0, 3);
-  const rest = list.slice(3);
-  homeCodes = top.map((x) => x.stop.code);
-  box.innerHTML =
-    head +
-    top.map((x, i) => stopCard(x.stop, x.dist, i)).join('') +
-    (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist)).join('') + '</div>' : '');
-  void refreshHome(false);
+/** Sets a part of the page only when its HTML has changed. */
+function setHtml(el: HTMLElement | null, html: string): boolean {
+  if (!el || el.dataset.html === html) return false;
+  el.innerHTML = html;
+  el.dataset.html = html;
+  return true;
 }
 
-function stopCard(s: Stop, dist: number | undefined, i: number): string {
+function paintNear(): void {
+  const body = document.getElementById('near-body');
+  if (!body) return;
+  const b = basis();
+  setHtml(document.getElementById('near-head'), nearHead(b));
+  let top: Array<{ s: Stop; dist?: number }> = [];
+  let html: string;
+  if (!b) {
+    const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
+    html = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
+  } else if (!ready) {
+    html = Array.from({ length: b.kind === 'recent' ? b.codes.length : 3 }, skeletonCard).join('');
+  } else if (b.kind === 'recent') {
+    top = b.codes.map((c) => ({ s: byCode.get(c) as Stop }));
+    html = top.map((x) => stopCard(x.s, x.dist)).join('');
+  } else {
+    const list = nearby(stops, b.lat, b.lon, 15);
+    top = list.slice(0, 3).map((x) => ({ s: x.stop, dist: x.dist }));
+    const rest = list.slice(3);
+    html = list.length
+      ? top.map((x) => stopCard(x.s, x.dist)).join('') +
+        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist)).join('') + '</div>' : '')
+      : '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
+  }
+  homeCodes = top.map((x) => x.s.code);
+  // Drawn again only when the stops listed change; their departures are brought up to date row by row.
+  if (setHtml(body, html)) {
+    let i = 0;
+    for (const el of Array.from(body.querySelectorAll<HTMLElement>('.sc[data-code]'))) {
+      const code = el.dataset.code ?? '';
+      if (shownCards.has(code)) continue;
+      shownCards.add(code);
+      el.style.setProperty('--i', String(i++));
+      el.classList.add('appear');
+    }
+  }
+  paintCards();
+  if (homeCodes.length) void refreshHome(false);
+}
+
+function stopCard(s: Stop, dist: number | undefined): string {
   return (
-    '<section class="card sc rise" style="--i:' + i + '"><a class="sc-head" href="/s/' + esc(s.code) + '">' + icon(modeIcon(s.mode)) +
+    '<section class="card sc" data-code="' + esc(s.code) + '"><a class="sc-head" href="/s/' + esc(s.code) + '">' + icon(modeIcon(s.mode)) +
     '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(cardMeta(s) + (dist === undefined ? '' : ' · ' + distance(dist))) + '</span></span>' +
-    icon('chevron-right', 'chev') + '</a><div class="sc-deps" id="cd-' + esc(s.code) + '">' + cardDeps(s.code) + '</div></section>'
+    icon('chevron-right', 'chev') + '</a><div class="sc-deps" id="cd-' + esc(s.code) + '"></div></section>'
   );
 }
 
-function cardDeps(code: string): string {
+/** A stop card's rows: three departures and 全部 N 班车, or the same shapes while they load. */
+function cardRows(code: string): Array<[string, string]> {
   const b = boards.get(code);
-  if (!b || (!b.data && !b.failed)) return skeletonDeps(3);
+  if (!b || (!b.data && !b.failed)) return [['s0', skeletonDeps(1)], ['s1', skeletonDeps(1)], ['s2', skeletonDeps(1)], ['sm', SK_MORE]];
   const data = b.data;
-  if (!data) return '<p class="empty small">' + (b.missing ? '找不到这个站' : '暂时取不到数据') + '</p>';
+  if (!data) return [['err', '<p class="empty small">' + (b.missing ? '找不到这个站' : '暂时取不到数据') + '</p>']];
   const now = Date.now() + b.skew;
   const list = upcoming(b, now);
-  if (!list.length) return '<p class="empty small">接下来两小时没有车</p>';
-  return (
-    list.slice(0, 3).map((d) => depRow(d, now, data.id, false)).join('') +
-    (list.length > 3 ? '<a class="more" href="/s/' + esc(code) + '"><span>全部 ' + list.length + ' 班车</span>' + icon('chevron-right', 'chev') + '</a>' : '')
-  );
+  if (!list.length) return [['none', '<p class="empty small">接下来两小时没有车</p>']];
+  const rows: Array<[string, string]> = list.slice(0, 3).map((d, i) => [depKey(d, i), depRow(d, now, data.id, false)]);
+  if (list.length > 3) rows.push(['more', '<a class="more" href="/s/' + esc(code) + '"><span>全部 ' + list.length + ' 班车</span>' + icon('chevron-right', 'chev') + '</a>']);
+  return rows;
+}
+
+/** A departure's key in a list: its trip, or its place for one without. */
+function depKey(d: Departure, i: number): string {
+  return d.trip ? d.trip + ':' + d.seq : 'n' + i;
 }
 
 function paintCard(code: string): void {
   const box = document.getElementById('cd-' + code);
-  if (!box) return;
-  const html = cardDeps(code);
-  if (box.dataset.html !== html) {
-    box.innerHTML = html;
-    box.dataset.html = html;
-  }
+  if (box) patchRows(box, cardRows(code));
 }
 
 function paintCards(): void {
@@ -1246,7 +1295,7 @@ function locate(auto: boolean): void {
 
 function renderNotices(): void {
   document.title = '公告 · ' + APP;
-  root.innerHTML = header('公告') + '<div class="page"><div id="nlist"></div>' + credit(false) + '</div>';
+  root.innerHTML = header('公告') + '<div class="page"><div id="n-head"></div><div id="n-body"></div>' + credit(false) + '</div>';
   homeCodes = baseCodes(basis());
   paintNoticeList();
   if (!here && !locating && read(GEO_KEY) === '1') locate(true);
@@ -1260,9 +1309,11 @@ async function ensureHome(): Promise<void> {
 }
 
 function paintNoticeList(): void {
-  const box = document.getElementById('nlist');
-  if (!box) return;
+  const body = document.getElementById('n-body');
+  if (!body) return;
   const base = basis();
+  // Each part is drawn again only when it changed, so a notice opened to read stays open.
+  setHtml(document.getElementById('n-head'), nearHead(base));
   let html: string;
   if (!base) {
     // Nothing to go on: what is happening across the region.
@@ -1273,7 +1324,6 @@ function paintNoticeList(): void {
       (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">近期没有火车和渡轮的停运或调整</p>' : wide.failed ? '<p class="empty">通知暂时取不到</p>' : skeletonRows(3)) +
       '</div>';
   } else {
-    const head = fallbackHead(base);
     const list = nearbyNotices();
     const loading = !ready || homeCodes.some((c) => {
       const b = boards.get(c);
@@ -1281,14 +1331,11 @@ function paintNoticeList(): void {
     });
     const none = base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知';
     html =
-      head + '<div class="card">' +
+      '<div class="card">' +
       (list.length ? list.map((x) => noticeRow(x.n, x.where)).join('') : loading ? skeletonRows(3) : '<p class="empty">' + none + '</p>') +
       '</div>';
   }
-  // Painted again only when something changed, so a notice opened to read stays open.
-  if (box.dataset.html === html) return;
-  box.innerHTML = html;
-  box.dataset.html = html;
+  setHtml(body, html);
 }
 
 /** The notices of the whole region, for a phone that has not said where it is. */
@@ -1348,8 +1395,9 @@ function renderStop(code: string): void {
   stopCode = code;
   remember(code);
   root.innerHTML =
-    header('<span id="ttl-text"></span>', REFRESH) + '<section class="top"><div class="top-in"><p class="sub" id="sub"></p></div></section>' +
-    '<div class="page"><section class="card" id="notices" hidden></section><section class="card deps" id="deps">' + skeletonDeps(6) + '</section>' + credit(false) + '</div>';
+    header('<span id="ttl-text"></span>', REFRESH) +
+    '<section class="top"><div class="top-in subrow"><p class="sub one" id="sub"></p><button type="button" class="nlink" id="nlink" data-jump="notices" hidden></button></div></section>' +
+    '<div class="page"><div id="stop-body"><section class="card deps">' + skeletonDeps(6) + '</section></div>' + credit(false) + '</div>';
   paintStopHead();
   paintStop();
   void loadStop(false);
@@ -1395,27 +1443,38 @@ function paintStopHead(): void {
 
 function paintStop(): void {
   const b = boards.get(stopCode);
-  const box = document.getElementById('deps');
-  if (!b || !box) return;
+  const body = document.getElementById('stop-body');
+  if (!b || !body) return;
   const data = b.data;
   if (!data) {
-    if (b.failed) box.innerHTML = '<p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p>';
+    if (b.failed) setHtml(body, '<section class="card deps"><p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p></section>');
     return;
+  }
+  // The departures come where their placeholder was; the notices go below them, and the line under the name says how
+  // many there are and leads to them, so nothing already on the screen moves when they come.
+  if (!document.getElementById('deps')) {
+    body.innerHTML = '<section class="card deps" id="deps"></section><section class="card" id="notices" hidden></section>';
+    body.dataset.html = '';
+  }
+  const link = document.getElementById('nlink');
+  if (link) {
+    link.hidden = !data.notices.length;
+    setHtml(link, icon('triangle-alert') + '<span>' + data.notices.length + ' 条通知</span>');
+  }
+  const notices = document.getElementById('notices') as HTMLElement;
+  const key = data.notices.map((n) => n.id + (n.zh ? '+' : '-')).join(',');
+  // Notices opened to read stay open across refreshes.
+  if (notices.dataset.key !== key) {
+    notices.dataset.key = key;
+    notices.hidden = data.notices.length === 0;
+    notices.innerHTML = data.notices.map((n) => noticeRow(n)).join('');
   }
   const now = Date.now() + b.skew;
   const list = upcoming(b, now);
-  const html = list.length ? list.map((d) => depRow(d, now, data.id, true)).join('') : '<p class="empty">接下来两小时没有车</p>';
-  if (box.dataset.html !== html) {
-    box.innerHTML = html;
-    box.dataset.html = html;
-  }
-  const notices = document.getElementById('notices');
-  if (!notices) return;
-  const key = data.notices.map((n) => n.id + (n.zh ? '+' : '-')).join(',');
-  if (notices.dataset.key === key) return; // keep open notices open across refreshes
-  notices.dataset.key = key;
-  notices.hidden = data.notices.length === 0;
-  notices.innerHTML = data.notices.map((n) => noticeRow(n)).join('');
+  patchRows(
+    document.getElementById('deps') as HTMLElement,
+    list.length ? list.map((d, i): [string, string] => [depKey(d, i), depRow(d, now, data.id, true)]) : [['none', '<p class="empty">接下来两小时没有车</p>']],
+  );
 }
 
 // ---- a trip: waiting for it at a stop, or riding it to a stop
@@ -1429,7 +1488,7 @@ function renderTrip(v: TripView): void {
     '<section class="top"><div class="top-in" id="t-top">' + (ride ? rideTop() : waitTop()) + '</div></section>' +
     '<div class="page"><section class="card" id="t-card"><div class="strip-head"><span id="s-left"></span><span id="s-upd"></span></div>' +
     '<div class="strip" id="strip">' + skeletonRows(5) + '</div></section>' + credit(false) + '</div>' +
-    '<div class="actions"><div class="actions-in" id="actions"></div></div>';
+    '<div class="actions"><div class="actions-in" id="actions">' + actionsShape(ride) + '</div></div>';
   if (tripGone.has(v.trip)) {
     tripMessage('找不到这班车，可能已经开完了');
     return;
@@ -1852,6 +1911,14 @@ function paintActions(t: TripData, p: Progress, board: number, dest: number): vo
   }
 }
 
+/** The action bar greyed out while the trip loads, in the shape it will have, so nothing moves when it comes. */
+function actionsShape(ride: boolean): string {
+  return ride
+    ? '<div class="status">' + icon('bell-off') + '<span>下车提醒</span></div><button type="button" class="btn primary small" disabled>打开</button>'
+    : '<button type="button" class="btn secondary" disabled>' + icon('bell-ring') + '<span>下车提醒</span></button>' +
+        '<button type="button" class="btn primary" disabled>' + icon('bell') + '<span>到站提醒</span></button>';
+}
+
 // ---- reminders
 
 function stateOf(w: Watch, t: TripData): WatchState | null {
@@ -2210,7 +2277,7 @@ function paintWatchbar(): void {
     setText('wb-text', text);
   } else {
     watchbar.innerHTML =
-      '<a class="wb" data-trip="' + esc(w.trip) + '" href="' + esc(href) + '">' + chip(w.route, w.color) + '<span class="t" id="wb-text">' + esc(text) + '</span>' +
+      '<a class="wb appear" data-trip="' + esc(w.trip) + '" href="' + esc(href) + '">' + chip(w.route, w.color) + '<span class="t" id="wb-text">' + esc(text) + '</span>' +
       icon('chevron-right', 'chev') + '</a>';
   }
   watchbar.hidden = false;
@@ -2231,7 +2298,7 @@ function paintJourneybar(j: Journey): void {
   if (link && link.dataset.trip === key) setText('wb-text', text);
   else {
     watchbar.innerHTML =
-      '<a class="wb" data-trip="' + esc(key) + '" href="/j">' + (r ? chip(r.route, r.color) : '<span class="wb-ic">' + icon('navigation') + '</span>') +
+      '<a class="wb appear" data-trip="' + esc(key) + '" href="/j">' + (r ? chip(r.route, r.color) : '<span class="wb-ic">' + icon('navigation') + '</span>') +
       '<span class="t" id="wb-text">' + esc(text) + '</span>' + icon('chevron-right', 'chev') + '</a>';
   }
   watchbar.hidden = false;
@@ -2462,11 +2529,15 @@ function routeCredit(): string {
 }
 
 /** The two ends of a route, as on the route pages: tap one to change it. */
+/**
+ * The route pages' top: a title row like on every page, with the back button where it always is, and the two places
+ * below it, in the same place on 查路线 and on the routes found.
+ */
 function endsHtml(back: boolean): string {
   const to = form.to;
   return (
+    (back ? header('路线方案') : '<header class="nav plain"><div class="nav-in"><h1 class="ttl">查路线</h1></div></header>') +
     '<section class="ends-wrap"><div class="ends">' +
-    (back ? '<button type="button" class="nav-btn" data-back aria-label="返回">' + icon('chevron-left', 'n') + '</button>' : '') +
     '<div class="fields"><button type="button" class="field" data-field="from"><i class="pin a"></i><span>' + esc(endName(form.from)) + '</span></button>' +
     '<button type="button" class="field" data-field="to"><i class="pin b"></i>' + (to ? '<span>' + esc(endName(to)) + '</span>' : '<span class="ph">输入终点</span>') + '</button></div>' +
     '<button type="button" class="nav-btn swap" id="swap" aria-label="交换起点和终点"' + (to ? '' : ' disabled') + '>' + icon('arrow-down-up') + '</button></div></section>'
@@ -2784,45 +2855,63 @@ function paintPlans(): void {
   if (!box || v.v !== 'plans') return;
   const set = plansFor(v);
   const now = Date.now();
+  // A state other than the list is drawn whole, and only when it changed.
+  const state = (html: string) => void setHtml(box, html);
   // No position for 我的位置, and nothing still to catch from the routes found before: ask for it.
   if (planState === 'nogps' && (!set || !set.plans.some((p) => p.dep > now - MINUTE))) {
     const last = lastStart();
-    box.innerHTML =
+    state(
       '<div class="card">' + (locating ? '<div class="row"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">正在定位…</span></span></div>' :
         '<button type="button" class="row action" data-locate><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">使用我的位置</span></span></button>') +
-      (last
-        ? '<button type="button" class="row" data-from-last><span class="lead">' + icon('history') + '</span><span class="t"><span class="nm">从上次的位置出发</span>' +
-          '<span class="meta">' + esc(last.meta) + '</span></span>' + icon('chevron-right', 'chev') + '</button>'
-        : '') +
-      '<button type="button" class="row" data-field="from"><span class="lead">' + icon('map-pin') + '</span><span class="t"><span class="nm">改选起点</span></span>' + icon('chevron-right', 'chev') + '</button></div>';
+        (last
+          ? '<button type="button" class="row" data-from-last><span class="lead">' + icon('history') + '</span><span class="t"><span class="nm">从上次的位置出发</span>' +
+            '<span class="meta">' + esc(last.meta) + '</span></span>' + icon('chevron-right', 'chev') + '</button>'
+          : '') +
+        '<button type="button" class="row" data-field="from"><span class="lead">' + icon('map-pin') + '</span><span class="t"><span class="nm">改选起点</span></span>' + icon('chevron-right', 'chev') + '</button></div>',
+    );
     return;
   }
   if (planState === 'outside') {
-    box.innerHTML = '<div class="card"><p class="empty">只能查奥克兰范围内的路线</p></div>';
+    state('<div class="card"><p class="empty">只能查奥克兰范围内的路线</p></div>');
     return;
   }
   if (!set) {
     if (planState === 'busy' || planState === 'fail') {
-      box.innerHTML =
+      state(
         '<div class="card"><p class="empty">' + (planState === 'busy' ? '查路线的人有点多，请稍后再试' : '路线暂时查不到') + '</p>' +
-        '<button type="button" class="row action center" data-retry><span class="t"><span class="nm">重试</span></span></button></div>';
-    } else box.innerHTML = '<div class="card">' + skeletonPlans(3) + '</div>';
+          '<button type="button" class="row action center" data-retry><span class="t"><span class="nm">重试</span></span></button></div>',
+      );
+    } else state('<div class="card">' + skeletonPlans(3) + '</div>');
     return;
   }
   const list = ordered(set.plans, order).filter((p) => p.dep > now - MINUTE);
   if (!list.length) {
     const walk = set.walk;
-    box.innerHTML =
+    state(
       '<div class="card"><p class="empty">' +
-      (set.plans.length ? '正在找下一班…' : walk ? '离得很近，走路约 ' + Math.max(1, Math.round(walk.secs / 60)) + ' 分钟，' + distance(walk.metres) : '附近没有合适的公交') +
-      '</p></div>';
+        (set.plans.length ? '正在找下一班…' : walk ? '离得很近，走路约 ' + Math.max(1, Math.round(walk.secs / 60)) + ' 分钟，' + distance(walk.metres) : '附近没有合适的公交') +
+        '</p></div>',
+    );
     return;
   }
-  box.innerHTML = '<div class="card">' + list.map((p) => planRow(v, p, set.plans.indexOf(p), now)).join('') + '</div>';
+  // The routes are brought up to date row by row: a row whose bus moved changes, the others stay as they are.
+  let card = box.querySelector<HTMLElement>(':scope > .card.plist');
+  if (!card) {
+    box.innerHTML = '<div class="card plist"></div>';
+    box.dataset.html = '';
+    card = box.firstElementChild as HTMLElement;
+  }
+  patchRows(
+    card,
+    list.map((p): [string, string] => {
+      const k = set.plans.indexOf(p);
+      return ['p' + k + ':' + p.dep, planRow(v, p, k, now)];
+    }),
+  );
 }
 
 function skeletonPlans(n: number): string {
-  return Array.from({ length: n }, () => '<div class="plan"><span class="sk w40"></span><span class="sk w60"></span><span class="sk w48"></span></div>').join('');
+  return '<div class="plan"><span class="sk p1"></span><span class="sk p2"></span><span class="sk p3"></span><span class="sk p4"></span></div>'.repeat(n);
 }
 
 function summary(p: Plan): string {
@@ -2877,7 +2966,8 @@ function renderPlan(v: Extract<View, { v: 'plan' }>): void {
   document.title = '路线详情 · ' + APP;
   const p = currentPlan(v);
   if (!p) {
-    root.innerHTML = header('路线详情') + '<div class="page"><div class="card">' + skeletonRows(4) + '</div></div>';
+    // Drawn in the layout the route will have, the map above, so nothing moves when it comes.
+    root.innerHTML = mapBox('') + '<div class="dsheet">' + skeletonRows(4) + '</div>';
     void loadPlans(false);
     return;
   }
@@ -2892,7 +2982,7 @@ function renderPlan(v: Extract<View, { v: 'plan' }>): void {
   syncForm(v);
   const b = endOf(v.to);
   root.innerHTML =
-    '<div class="mapbox" id="map"><button type="button" class="nav-btn float" data-back aria-label="返回">' + icon('chevron-left', 'n') + '</button></div>' +
+    mapBox('') +
     '<div class="dsheet"><div class="d-head"><div class="p-top"><span class="p-min"><b>' + minutes(p.dep, p.arr) + '</b>分钟</span>' +
     '<span class="p-time">' + clock(p.dep) + ' 出发 · ' + clock(p.arr) + ' 到</span></div><div class="p-sum">' + summary(p) + '</div></div>' +
     '<ol class="legs">' + legsHtml(p, b ? endName(b) : '') + '</ol>' + routeCredit() + '</div>' +
@@ -2907,6 +2997,17 @@ function renderPlan(v: Extract<View, { v: 'plan' }>): void {
   });
 }
 
+/**
+ * The map's box with the back button over it. A phone that cannot draw maps gets the short box from the start, so it
+ * does not shrink once the page is up.
+ */
+function mapBox(cls: string, more = ''): string {
+  return (
+    '<div class="mapbox' + (cls ? ' ' + cls : '') + (canMap() ? '' : ' off') + '" id="map"><button type="button" class="nav-btn float" data-back aria-label="返回">' +
+    icon('chevron-left', 'n') + '</button>' + more + '</div>'
+  );
+}
+
 /** Puts a route's map into #map, unless the page has moved on by the time MapLibre is ready. */
 function showMap(p: Plan, pad: { top: number; bottom: number; left: number; right: number }): void {
   const box = document.getElementById('map');
@@ -2918,7 +3019,11 @@ function showMap(p: Plan, pad: { top: number; bottom: number; left: number; righ
       return;
     }
     if (!m) {
-      box.classList.add('off');
+      // MapLibre did not load after all (a dropped connection): the box keeps its size and says so.
+      if (!box.classList.contains('off') && !box.querySelector('.map-miss')) {
+        box.classList.add('miss');
+        box.insertAdjacentHTML('beforeend', '<p class="map-miss">地图暂时显示不了</p>');
+      }
       return;
     }
     pmap = m;
@@ -3096,8 +3201,7 @@ function renderJourney(): void {
   }
   document.title = '导航 · ' + APP;
   root.innerHTML =
-    '<div class="mapbox tall" id="map"><button type="button" class="nav-btn float" data-back aria-label="返回">' + icon('chevron-left', 'n') + '</button>' +
-    '<button type="button" class="nav-btn float right" id="recenter" aria-label="回到我的位置">' + icon('locate-fixed') + '</button></div>' +
+    mapBox('tall', '<button type="button" class="nav-btn float right" id="recenter" aria-label="回到我的位置">' + icon('locate-fixed') + '</button>') +
     '<div class="dsheet jsheet"><div id="jcard"></div><ol class="jsteps" id="jsteps"></ol></div><div class="actions"><div class="actions-in" id="actions"></div></div>';
   follow = true;
   startGeo();
@@ -3270,7 +3374,7 @@ function journeyCard(j: Journey, s: Step): string {
     const sub = next && next.kind === 'ride' ? busLine(next) : '';
     return (
       '<div class="jc"><div class="jc-k">' + icon('footprints') + '步行</div><div class="jc-t">' + esc(title) + '</div><div class="jc-big">' + esc(big) + '</div>' +
-      (sub ? '<div class="jc-s">' + sub + '</div>' : '') + missed(j, s) + '</div>'
+      '<div class="jc-s">' + sub + '</div>' + missed(j, s) + '</div>'
     );
   }
   const x = rideNow(l);
@@ -3288,7 +3392,7 @@ function journeyCard(j: Journey, s: Step): string {
     }
     return (
       '<div class="jc"><div class="jc-k">' + icon('clock') + '等车</div><div class="jc-t">在 ' + esc(stopLabel(l.from)) + ' 等车</div>' + head +
-      '<div class="jc-big">' + esc(big) + '</div>' + (sub ? '<div class="jc-s">' + esc(sub) + '</div>' : '') + '</div>'
+      '<div class="jc-big">' + esc(big) + '</div><div class="jc-s">' + esc(sub) + '</div></div>'
     );
   }
   // Without AT's data for this bus there is no counting stops: just where to get off and when, by the timetable.
@@ -3299,7 +3403,8 @@ function journeyCard(j: Journey, s: Step): string {
     (x ? '在 ' + stopLabel(l.to) + ' 下车 · 约 ' + minutes(x.now, eta(x.t, x.p, x.dest, x.now)) + ' 分钟' : clock(l.arr) + ' 到') + (x && x.p.live ? '' : ' · 按时刻表');
   return (
     '<div class="jc"><div class="jc-k">' + icon(modeIcon(l.type)) + '乘车</div>' + head + '<div class="jc-big">' + esc(big) + '</div>' +
-    '<div class="jc-s">' + esc(sub) + '</div>' + (nextStop && left > 1 ? '<div class="jc-s">下一站 ' + esc(nextStop.gloss || nextStop.name) + '</div>' : '') + missed(j, s) + '</div>'
+    '<div class="jc-s">' + esc(sub) + '</div><div class="jc-s">' + (nextStop && left > 1 ? '下一站 ' + esc(nextStop.gloss || nextStop.name) : '') + '</div>' +
+    missed(j, s) + '</div>'
   );
 }
 
@@ -3650,6 +3755,11 @@ document.addEventListener('click', (e) => {
     back();
     return;
   }
+  const jump = target.closest<HTMLElement>('[data-jump]');
+  if (jump) {
+    document.getElementById(jump.dataset.jump ?? '')?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    return;
+  }
   if (routeClick(target)) return;
   const pick = target.closest<HTMLElement>('[data-pick]');
   if (pick) {
@@ -3720,6 +3830,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('popstate', () => render(parse(location.pathname)));
+// Something new fades in once: shown again (a cancelled search, a page come back to, a bar hidden for a while), it
+// does not fade in again.
+document.addEventListener('animationend', (e) => {
+  if (e.animationName === 'appear') (e.target as Element).classList.remove('appear');
+});
 for (const type of ['pointerdown', 'keydown', 'touchstart', 'scroll']) {
   window.addEventListener(
     type,

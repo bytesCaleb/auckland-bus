@@ -283,7 +283,7 @@ if (MODE === 'shots') {
     await p.waitForTimeout(600);
     await shot('long');
     await go('/n');
-    await p.waitForSelector('#nlist .notice');
+    await p.waitForSelector('#n-body .notice');
     await shot('notices');
     await go(LINE);
     await p.waitForSelector('.sr');
@@ -441,7 +441,7 @@ if (MODE === 'nogps') {
     const ua = name === 'android' ? WECHAT_ANDROID : WECHAT_IPHONE;
     const { p, context, shot, go } = await open(name, size, { ...o, noGeo: true, seed, ua });
     await p.goto(base + '/');
-    await p.waitForSelector('#near > *');
+    await p.waitForSelector('#near-body > *');
     await p.waitForTimeout(1500);
     await shot('home-' + label);
     if (name === 'iphone' && label === 'first') {
@@ -476,7 +476,7 @@ if (MODE === 'nogps') {
         await go('/');
         await p.waitForSelector('.gt-act');
         await p.click('.gt-act');
-        await p.waitForFunction(() => !document.querySelector('.gt-act'));
+        await p.waitForFunction(() => document.querySelector('#near-head .gt-row span')?.textContent === '我的位置');
         await p.waitForTimeout(1500);
         await shot('home-located');
         console.log('kept position', await p.evaluate(() => localStorage.getItem('akl-bus-last')));

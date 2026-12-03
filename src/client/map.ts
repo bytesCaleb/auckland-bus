@@ -25,7 +25,7 @@ const WALK = { light: '#6E6E6E', dark: '#A0A0A6' };
 let lib: Promise<Lib | null> | null = null;
 
 /** WebGL 2 and a browser new enough for MapLibre 6 (Object.hasOwn: Safari 15.4, Chrome 93). */
-function canMap(): boolean {
+export function canMap(): boolean {
   if (typeof (Object as { hasOwn?: unknown }).hasOwn !== 'function') return false;
   try {
     return !!document.createElement('canvas').getContext('webgl2');
