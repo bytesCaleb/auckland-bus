@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    ".",
+    "../src/worker/departures.ts",
+    "../src/worker/notices.ts",
+    "../src/worker/plans.ts",
+    "../src/worker/time.ts",
+    "../src/worker/trips.ts",
+    "../src/client/plan.ts",
+    "../src/client/stops.ts",
+    "../src/client/trip.ts",
+    "../src/client/weather.ts"
+  ]
+}

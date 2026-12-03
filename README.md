@@ -1,0 +1,68 @@
+# Auckland bus
+
+A Chinese page for Auckland Transport's buses, trains and ferries, at https://bus.sawdustmath.com: the weather and
+stops nearby with their next departures, stop search in English, by sign number or by Chinese place name, the notices
+about a stop (closures, moved stops, detours) translated into Chinese, and for any departure a line page that shows the
+vehicle moving stop by stop, with reminders when it is a few stops from your stop and before the stop where you get
+off. Route search finds the way between two places in the Auckland region on AT's services, shows it on a map, and
+can follow it step by step: walk to the stop, wait, ride, and the reminders for each bus along the way. It runs on
+Cloudflare's free plan.
+
+- `src/worker/`: the API. `/api/stops` passes AT's stop list straight through (cached 12 hours at the edge; parsing
+  it there would overrun the free plan's CPU time, so the phone does). `/api/departures?code=&id=` merges the stop's
+  timetable with live trip updates and the notices that affect it, shared for 15 seconds between everyone looking
+  at the same stop. `/api/trip?id=` gives one trip's stops with timetable times (cached for hours) and the latest stop
+  AT reports for it, also shared for 15 seconds. Each notice goes through DeepL once, a line at a time with street and
+  stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
+  between two points in the region and keeps only those on AT's services, shared at the edge for a minute;
+  `/api/places?q=` finds addresses and places by name through Transitous, in Chinese where OpenStreetMap has it,
+  kept a day. Requests to Transitous name the app and a contact address, as its usage policy asks.
+- `src/client/`: the page, plain TypeScript, built by `scripts/build.mjs` into `public/` (not in git) with the
+  Lucide icons inlined. `trip.ts` works out where a vehicle is between AT's reports and which reminders are due;
+  `plan.ts` orders routes, decodes their paths and breaks one into steps; `map.ts` draws a route with MapLibre on
+  OpenFreeMap's tiles, loaded only on the route pages (a phone without WebGL 2 goes without the map); `weather.ts`
+  names Open-Meteo's weather codes in Chinese. The phone fetches the weather from Open-Meteo itself, for a spot
+  rounded to about a kilometre. Reminders only work while the page is open; it asks the phone to keep the screen on
+  while one is set.
+- `src/client/places.json`: Chinese place names, each one taken from a source (mostly Chinese Wikipedia) and
+  approved by the maintainer, with the AT stop-name words that find its stops.
+
+    npm run check                  # types and offline checks
+    npm run preview                # screenshots on phone and desktop sizes, light, dark and large text
+    npm run preview video          # two short videos: waiting with an arrival reminder, and riding to a stop
+    npm run preview route          # the route pages; the map needs a connection
+    npm run preview route-video    # following a route step by step
+    npm run deploy
+
+The previews use AT's real stop list, a real route 70 timetable (`test/fixtures/stoptimes.json`), a real Transitous
+answer (`test/fixtures/plan.json`) and made-up departures, positions, notices and weather; the page's clock is
+driven so reminders fire on cue, and each screenshot is checked for anything that makes the page wider than the
+screen. Save the stop list once and point `STOPS` at it:
+
+    curl -H "Ocp-Apim-Subscription-Key: $AT_KEY" https://api.at.govt.nz/gtfs/v3/stops > stops.json
+    STOPS=stops.json npm run preview
+
+## Your own copy
+
+Secrets (`wrangler secret put`): `AT_KEY` (Auckland Transport's developer portal, product Public Transport Dev,
+35,000 calls a week) and `DEEPL_KEY`. `wrangler.toml` names this site's KV namespace and custom domain: create your
+own namespace with `npx wrangler kv namespace create NOTICES` and put its id there, and change the route to your
+domain or set `workers_dev = true`. Change the contact address that requests to Transitous carry
+(`src/worker/index.ts`) and the one shown on the page (`src/client/app.ts`).
+
+## Data and credits
+
+- Auckland Transport: stops, timetables, live positions and notices (CC BY 4.0). This is not an official AT service.
+- [Transitous](https://transitous.org/sources/): route search and place search. It is run by volunteers for
+  non-commercial open-source projects, so this project stays both.
+- OpenStreetMap contributors (ODbL), through Transitous and on the map; map tiles from OpenFreeMap.
+- Open-Meteo: weather (CC BY 4.0, free for non-commercial use).
+- DeepL: the Chinese of the notices.
+- MapLibre GL JS (BSD-3-Clause) and Lucide icons (ISC).
+- Test fixtures: Auckland Transport data (CC BY 4.0) and one Transitous answer.
+
+All of them are credited on the page as well.
+
+## Licence
+
+MIT, see `LICENSE`. Contact: bus@sawdustmath.com

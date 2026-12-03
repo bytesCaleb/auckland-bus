@@ -1,0 +1,452 @@
+{
+"data": [
+{
+"type": "stop",
+"id": "1134-3f27d794",
+"attributes": {
+"location_type": 0,
+"stop_code": "1134",
+"stop_id": "1134-3f27d794",
+"stop_lat": -36.78008,
+"stop_lon": 174.99199,
+"stop_name": "Matiatia Terminal",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "1217-44ce2eb7",
+"attributes": {
+"location_type": 0,
+"stop_code": "1217",
+"stop_id": "1217-44ce2eb7",
+"stop_lat": -36.80921,
+"stop_lon": 175.02573,
+"stop_name": "Kennedy Point Terminal",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "133-08da14b5",
+"attributes": {
+"location_type": 1,
+"stop_code": "133",
+"stop_id": "133-08da14b5",
+"stop_lat": -36.84431,
+"stop_lon": 174.76869,
+"stop_name": "Waitemata Train Station",
+"vehicle_type": 2,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "31713-ed9ef80f",
+"attributes": {
+"location_type": 1,
+"stop_code": "31713",
+"stop_id": "31713-ed9ef80f",
+"stop_lat": -36.93226,
+"stop_lon": 174.91196,
+"stop_name": "Botany Town Centre",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "3931-9ff77eb6",
+"attributes": {
+"location_type": 0,
+"stop_code": "3931",
+"stop_id": "3931-9ff77eb6",
+"stop_lat": -36.79764,
+"stop_lon": 174.75562,
+"stop_name": "AUT North Shore Gate 1",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "4054-88e31ac2",
+"attributes": {
+"location_type": 0,
+"stop_code": "4054",
+"stop_id": "4054-88e31ac2",
+"stop_lat": -36.7977,
+"stop_lon": 174.75627,
+"stop_name": "AUT North Shore Gate 1",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "4319-bd819ef2",
+"attributes": {
+"location_type": 0,
+"stop_code": "4319",
+"stop_id": "4319-bd819ef2",
+"stop_lat": -36.79955,
+"stop_lon": 174.75775,
+"stop_name": "AUT North Shore Gate 2",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "4320-36286cb3",
+"attributes": {
+"location_type": 0,
+"stop_code": "4320",
+"stop_id": "4320-36286cb3",
+"stop_lat": -36.79906,
+"stop_lon": 174.75693,
+"stop_name": "AUT North Shore Gate 2",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "5044-e8f0dcfd",
+"attributes": {
+"location_type": 0,
+"stop_code": "5044",
+"stop_id": "5044-e8f0dcfd",
+"stop_lat": -36.91952,
+"stop_lon": 174.63205,
+"stop_name": "Autumn Avenue",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "5047-0aedaf40",
+"attributes": {
+"location_type": 0,
+"stop_code": "5047",
+"stop_id": "5047-0aedaf40",
+"stop_lat": -36.91944,
+"stop_lon": 174.63184,
+"stop_name": "Autumn Avenue",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "6056-df05d66d",
+"attributes": {
+"location_type": 0,
+"stop_code": "6056",
+"stop_id": "6056-df05d66d",
+"stop_lat": -36.88068,
+"stop_lon": 175.00694,
+"stop_name": "Leigh Auton Reserve",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "6231-190b2aaa",
+"attributes": {
+"location_type": 0,
+"parent_station": "31713-ed9ef80f",
+"platform_code": "A",
+"stop_code": "6231",
+"stop_id": "6231-190b2aaa",
+"stop_lat": -36.93226,
+"stop_lon": 174.91196,
+"stop_name": "Stop A Botany Town Centre",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "6233-47eb8987",
+"attributes": {
+"location_type": 0,
+"parent_station": "31713-ed9ef80f",
+"platform_code": "B",
+"stop_code": "6233",
+"stop_id": "6233-47eb8987",
+"stop_lat": -36.93254,
+"stop_lon": 174.91232,
+"stop_name": "Stop B Botany Town Centre",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "6748-a5da120c",
+"attributes": {
+"location_type": 0,
+"stop_code": "6748",
+"stop_id": "6748-a5da120c",
+"stop_lat": -36.98554,
+"stop_lon": 174.88032,
+"stop_name": "AUT Manukau",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "6771-8602ab79",
+"attributes": {
+"location_type": 0,
+"stop_code": "6771",
+"stop_id": "6771-8602ab79",
+"stop_lat": -36.98592,
+"stop_lon": 174.8804,
+"stop_name": "AUT Manukau",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7038-81029c54",
+"attributes": {
+"location_type": 0,
+"stop_code": "7038",
+"stop_id": "7038-81029c54",
+"stop_lat": -36.85245,
+"stop_lon": 174.76565,
+"stop_name": "AUT",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7039-8de4104f",
+"attributes": {
+"location_type": 0,
+"stop_code": "7039",
+"stop_id": "7039-8de4104f",
+"stop_lat": -36.85282,
+"stop_lon": 174.76567,
+"stop_name": "AUT",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7069-32a6ec0b",
+"attributes": {
+"location_type": 0,
+"stop_code": "7069",
+"stop_id": "7069-32a6ec0b",
+"stop_lat": -36.8529,
+"stop_lon": 174.76724,
+"stop_name": "AUT City Campus",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7089-9e17fb9a",
+"attributes": {
+"location_type": 0,
+"stop_code": "7089",
+"stop_id": "7089-9e17fb9a",
+"stop_lat": -36.85307,
+"stop_lon": 174.76737,
+"stop_name": "AUT City Campus",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7809-7b6a73b6",
+"attributes": {
+"location_type": 0,
+"stop_code": "7809",
+"stop_id": "7809-7b6a73b6",
+"stop_lat": -36.9207,
+"stop_lon": 174.84059,
+"stop_name": "Sylvia Park Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "8200-d1bfe27c",
+"attributes": {
+"location_type": 0,
+"stop_code": "8200",
+"stop_id": "8200-d1bfe27c",
+"stop_lat": -36.86564,
+"stop_lon": 174.75996,
+"stop_name": "Mount Eden Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "8201-82996d6d",
+"attributes": {
+"location_type": 0,
+"stop_code": "8201",
+"stop_id": "8201-82996d6d",
+"stop_lat": -36.8654,
+"stop_lon": 174.76007,
+"stop_name": "Mount Eden Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "8400-67e2c850",
+"attributes": {
+"location_type": 0,
+"stop_code": "8400",
+"stop_id": "8400-67e2c850",
+"stop_lat": -36.87135,
+"stop_lon": 174.76077,
+"stop_name": "Mount Eden Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "8842-d9aa7604",
+"attributes": {
+"location_type": 0,
+"stop_code": "8842",
+"stop_id": "8842-d9aa7604",
+"stop_lat": -36.90913,
+"stop_lon": 174.75785,
+"stop_name": "Mount Eden Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "8989-f9fa3928",
+"attributes": {
+"location_type": 0,
+"stop_code": "8989",
+"stop_id": "8989-f9fa3928",
+"stop_lat": -36.80848,
+"stop_lon": 175.02374,
+"stop_name": "Kennedy Point Road",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "9001-c9315521",
+"attributes": {
+"location_type": 0,
+"parent_station": "133-08da14b5",
+"platform_code": "1",
+"stop_code": "9001",
+"stop_id": "9001-c9315521",
+"stop_lat": -36.84431,
+"stop_lon": 174.76869,
+"stop_name": "Waitemata Train Station 1",
+"vehicle_type": 2,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "9002-ffdd37b7",
+"attributes": {
+"location_type": 0,
+"parent_station": "133-08da14b5",
+"platform_code": "2",
+"stop_code": "9002",
+"stop_id": "9002-ffdd37b7",
+"stop_lat": -36.84451,
+"stop_lon": 174.76897,
+"stop_name": "Waitemata Train Station 2",
+"vehicle_type": 2,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "9003-1b6fbb46",
+"attributes": {
+"location_type": 0,
+"parent_station": "133-08da14b5",
+"platform_code": "3",
+"stop_code": "9003",
+"stop_id": "9003-1b6fbb46",
+"stop_lat": -36.8446,
+"stop_lon": 174.76903,
+"stop_name": "Waitemata Train Station 3",
+"vehicle_type": 2,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "9004-91807f00",
+"attributes": {
+"location_type": 0,
+"parent_station": "133-08da14b5",
+"platform_code": "4",
+"stop_code": "9004",
+"stop_id": "9004-91807f00",
+"stop_lat": -36.8446,
+"stop_lon": 174.76888,
+"stop_name": "Waitemata Train Station 4",
+"vehicle_type": 2,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "97901-e3add8ac",
+"attributes": {
+"location_type": 1,
+"stop_code": "97901",
+"stop_id": "97901-e3add8ac",
+"stop_lat": -36.80894,
+"stop_lon": 175.02675,
+"stop_name": "Kennedy Point Ferry Terminal",
+"vehicle_type": 4,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "9793-0472a488",
+"attributes": {
+"location_type": 0,
+"parent_station": "97901-e3add8ac",
+"platform_code": "1",
+"stop_code": "9793",
+"stop_id": "9793-0472a488",
+"stop_lat": -36.80894,
+"stop_lon": 175.02675,
+"stop_name": "Kennedy Point Sealink Ferry Terminal",
+"vehicle_type": 4,
+"wheelchair_boarding": 0
+}
+}
+]
+}

@@ -1,0 +1,408 @@
+// Offline checks: no network, no Cloudflare. Run with npm run check.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
+import placesData from '../src/client/places.json';
+import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
+import { parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
+import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
+import { serviceTime } from '../src/worker/time';
+import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/trips';
+import { due, eta, finished, progress, span, type TripData } from '../src/client/trip';
+import { boardAndDest, decodeLine, inAuckland, ordered, ridden, rides, stepsOf, type Plan } from '../src/client/plan';
+import { sky } from '../src/client/weather';
+
+let failed = 0;
+function check(name: string, fn: () => void): void {
+  try {
+    fn();
+    console.log('ok    ' + name);
+  } catch (err) {
+    failed++;
+    console.log('FAIL  ' + name + '\n      ' + (err instanceof Error ? err.message : String(err)));
+  }
+}
+
+check('GTFS times past midnight belong to the service day, in Auckland time', () => {
+  assert.equal(serviceTime('2026-12-03', '17:05:00'), Date.UTC(2026, 11, 3, 4, 5));
+  assert.equal(serviceTime('2026-12-03', '24:49:00'), Date.UTC(2026, 11, 3, 11, 49));
+  assert.equal(serviceTime('2026-07-01', '08:00:00'), Date.UTC(2026, 5, 30, 20, 0));
+});
+
+const now = serviceTime('2026-12-03', '17:02:00');
+const sec = (hms: string) => serviceTime('2026-12-03', hms) / 1000;
+const trip = (id: string, seq: number, time: string, pickup = 0): StopTrip => ({
+  trip: id,
+  route: '70-205',
+  stop: '6231-190b2aaa',
+  seq,
+  date: '2026-12-03',
+  time,
+  pickup,
+  headsign: id,
+  tripHeadsign: 'Botany To Britomart Via Panmure',
+});
+const updates = new Map<string, TripUpdate>([
+  ['approaching', { trip: { trip_id: 'approaching' }, stop_time_update: { stop_sequence: 17, departure: { delay: -71, time: sec('17:03:00') } }, timestamp: sec('17:01:30') }],
+  ['passed', { trip: { trip_id: 'passed' }, stop_time_update: { stop_sequence: 12, departure: { delay: 30 } }, timestamp: sec('17:01:00') }],
+  ['cancelled', { trip: { trip_id: 'cancelled', schedule_relationship: 3 } }],
+  ['late', { trip: { trip_id: 'late' }, stop_time_update: { stop_sequence: 3, departure: { delay: 600 } }, timestamp: sec('17:00:00') }],
+  ['stale', { trip: { trip_id: 'stale' }, stop_time_update: { stop_sequence: 2, departure: { delay: 0 } }, timestamp: sec('16:45:00') }],
+  ['arrived', { trip: { trip_id: 'arrived' }, stop_time_update: { stop_sequence: 9, arrival: { time: sec('17:00:30') } }, timestamp: sec('17:00:30') }],
+]);
+const routes = new Map<string, RouteInfo>([['70-205', { short: '70', type: 3, color: null }]]);
+const rows = [
+  trip('origin', 1, '17:05:00'),
+  trip('ends-here', 41, '17:04:00', 1),
+  trip('approaching', 18, '17:05:00'),
+  trip('passed', 10, '17:00:00'),
+  trip('cancelled', 10, '17:10:00'),
+  trip('late', 5, '16:55:00'),
+  trip('left', 7, '16:59:00'),
+  trip('stale', 4, '16:50:00'),
+  trip('arrived', 9, '17:01:00'),
+  trip('too-far', 9, '19:30:00'),
+];
+const departures = merge(candidates(rows, now), updates, routes, now);
+
+check('departures: only trips that pick up here and have not gone, in time order', () => {
+  assert.deepEqual(
+    departures.map((d) => d.dest),
+    ['approaching', 'late', 'origin', 'cancelled'],
+  );
+});
+
+check('departures: live delays carry forward from the last stop passed', () => {
+  const [approaching, late, origin, cancelled] = departures;
+  assert.equal(approaching.at, serviceTime('2026-12-03', '17:05:00') - 71_000);
+  assert.ok(approaching.live);
+  assert.equal(late.at, serviceTime('2026-12-03', '17:05:00'));
+  assert.equal(late.sched, serviceTime('2026-12-03', '16:55:00'));
+  assert.ok(origin.first && !origin.live);
+  assert.ok(cancelled.cancelled);
+  assert.equal(approaching.route, '70');
+  assert.equal(approaching.via, 'Panmure');
+  assert.equal(approaching.trip, 'approaching');
+  assert.equal(approaching.seq, 18);
+});
+
+check('headsigns in capitals read like signs', () => {
+  assert.equal(tidy('MISSION HTS'), 'Mission Hts');
+  assert.equal(tidy('AUT NORTH SHORE'), 'AUT North Shore');
+  assert.equal(tidy('Newmarket via Parnell'), 'Newmarket via Parnell');
+});
+
+check('stop names and streets stay English for DeepL', () => {
+  const a = protect('Stop 3473: William Sanders Retirement Village. A temporary bus stop has been set up at 29 Lake Road.');
+  assert.ok(a.includes('Stop 3473: <k>William Sanders Retirement Village</k>'), a);
+  assert.ok(a.includes('<k>Lake Road</k>'), a);
+  const b = protect('Routes 31 and 36 will detour through Massey Road, Robertson Road and Buckland Road, Mangere & more');
+  assert.ok(b.includes('<k>Massey Road</k>, <k>Robertson Road</k> and <k>Buckland Road</k>, Mangere &amp; more'), b);
+  const c = protect('Stop 2468 \u2013 Buckland Road/Southern Cross Campus: A temporary stop has been set up at 43 Ashley Avenue.');
+  assert.equal(c, 'Stop 2468 \u2013 <k>Buckland Road/Southern Cross Campus</k>: A temporary stop has been set up at 43 <k>Ashley Avenue</k>.');
+  const text = 'A & B <c>\nline two';
+  assert.equal(unprotect(protect(text)), text);
+});
+
+check('notice text goes to DeepL a line at a time, bullets kept aside', () => {
+  const lines = splitLines('Buses will not stop at:\n\u2022 Stop 8032 - Gladstone Primary\n\nUse Journey Planner.');
+  assert.deepEqual(lines, [
+    { prefix: '', text: 'Buses will not stop at:' },
+    { prefix: '\u2022', text: 'Stop 8032 - Gladstone Primary' },
+    { prefix: '', text: '' },
+    { prefix: '', text: 'Use Journey Planner.' },
+  ]);
+});
+
+check('notices: in effect now, about this stop or its routes, closures first', () => {
+  const t = now / 1000;
+  const alerts = parseAlerts(
+    {
+      response: {
+        entity: [
+          { id: 'detour', alert: { effect: 'DETOUR', informed_entity: [{ route_id: '70-205' }] } },
+          { id: 'closed', alert: { effect: 'NO_SERVICE', active_period: [{ start: t - 60, end: t + 3600 }], informed_entity: [{ stop_id: 's1', route_id: 'r1' }] } },
+          { id: 'later', alert: { effect: 'NO_SERVICE', active_period: [{ start: t + 3600, end: null }], informed_entity: [{ stop_id: 's1' }] } },
+          { id: 'elsewhere', alert: { effect: 'DETOUR', informed_entity: [{ route_id: '99-205' }] } },
+        ],
+      },
+    },
+    now,
+  );
+  assert.deepEqual(relevant(alerts, new Set(['s1']), new Set(['70-205'])).map((a) => a.id), ['closed', 'detour']);
+});
+
+const places = placesData as Place[];
+const stops = build(pack(JSON.parse(readFileSync('test/fixtures/stops.json', 'utf8'))), places);
+const named = (name: string) => stops.find((s) => s.name === name);
+
+check('platforms belong to their station', () => {
+  const stopA = named('Stop A Botany Town Centre');
+  const station = named('Botany Town Centre');
+  assert.ok(stopA && station && station.station);
+  assert.equal(stops[stopA.parent], station);
+  assert.equal(stopA.platform, 'A');
+  assert.equal(named('Waitemata Train Station')?.kids.length, 4);
+});
+
+check('search: English words, sign numbers, Chinese place names', () => {
+  assert.equal(search(stops, places, 'botany town').stops[0]?.name, 'Botany Town Centre');
+  assert.equal(search(stops, places, '6231').stops[0]?.name, 'Stop A Botany Town Centre');
+  assert.equal(search(stops, places, 'mt eden rd').stops[0]?.name, 'Mount Eden Road');
+  assert.equal(normalize('Waitematā Mount Eden Road'), 'waitemata mt eden rd');
+  assert.equal(search(stops, places, '激流岛').places[0]?.zh, '怀希基岛');
+  assert.equal(search(stops, places, '布里托玛特').places[0]?.zh, '怀特玛塔车站');
+});
+
+check('places match whole words only', () => {
+  const aut = places.find((p) => p.zh === '奥克兰理工大学');
+  assert.ok(aut);
+  const names = placeStops(stops, aut).map((s) => s.name);
+  assert.ok(names.includes('AUT') && names.includes('AUT Manukau'), names.join(', '));
+  assert.ok(!names.includes('Autumn Avenue') && !names.includes('Leigh Auton Reserve'), names.join(', '));
+  assert.equal(named('AUT City Campus')?.gloss, '奥克兰理工大学');
+});
+
+check('nearby shows a station once, not each platform', () => {
+  const near = nearby(stops, -36.9323, 174.912, 5);
+  assert.equal(near[0]?.stop.name, 'Botany Town Centre');
+  assert.ok(!near.some((n) => n.stop.parent >= 0));
+});
+
+check('every place has names, keywords, and no name used twice', () => {
+  const seen = new Set<string>();
+  for (const p of places) {
+    assert.ok(p.zh && p.en && p.keywords.length, JSON.stringify(p));
+    for (const n of [p.zh, ...(p.alias ?? [])]) {
+      assert.ok(!seen.has(n), 'twice: ' + n);
+      seen.add(n);
+    }
+  }
+});
+
+const MIN = 60_000;
+const T = '1153-07005-70200-2-0dd2f041';
+const times = parseStopTimes(JSON.parse(readFileSync('test/fixtures/stoptimes.json', 'utf8')));
+const info = parseTrip({ data: { type: 'trip', id: T, attributes: { route_id: '70-205', trip_headsign: 'Botany To Britomart Via Panmure' } } });
+
+check('a trip: its stops in timetable order, where it goes, and the latest live report', () => {
+  assert.equal(times.length, 43);
+  assert.deepEqual([times[0].seq, times[42].seq], [1, 43]);
+  assert.ok(info);
+  const at = serviceTime('2026-12-03', '19:45:00');
+  const update: TripUpdate = {
+    trip: { trip_id: T, start_date: '20261203' },
+    stop_time_update: { stop_sequence: 9, departure: { delay: -60, time: sec('19:41:00') } },
+    timestamp: sec('19:41:00'),
+  };
+  const view = tripView(T, info, times, update, routes, at);
+  assert.equal(view.route, '70');
+  assert.equal(view.dest, 'Britomart');
+  assert.equal(view.via, 'Panmure');
+  assert.equal(view.stops[0].at, serviceTime('2026-12-03', '19:30:00'));
+  assert.equal(view.stops[12].id, '1760-317dbc99');
+  assert.deepEqual(view.live, { seq: 9, kind: 'dep', time: serviceTime('2026-12-03', '19:41:00'), delay: -60_000, ts: serviceTime('2026-12-03', '19:41:00') });
+  // An old report is still where the vehicle was last seen; the phone judges its age.
+  const old = tripView(T, info, times, { ...update, timestamp: sec('19:00:00') }, routes, at);
+  assert.equal(old.live?.seq, 9);
+  assert.ok(view.feed && !tripView(T, info, times, null, routes, at, false).feed);
+  assert.ok(tripView(T, info, times, { trip: { trip_id: T, schedule_relationship: 3 } }, routes, at).cancelled);
+});
+
+check('service date: from the live report, else last night for a trip still running after midnight', () => {
+  const late = parseStopTimes({
+    data: [
+      { attributes: { stop_id: 'a', stop_sequence: 1, arrival_time: '23:50:00' } },
+      { attributes: { stop_id: 'b', stop_sequence: 2 } },
+      { attributes: { stop_id: 'c', stop_sequence: 3, arrival_time: '24:20:00' } },
+    ],
+  });
+  assert.deepEqual(late.map((s) => s.sec), [85_800, 86_700, 87_600]);
+  assert.equal(serviceDate(late, null, serviceTime('2026-12-03', '24:10:00')), '2026-12-03');
+  assert.equal(serviceDate(late, null, serviceTime('2026-12-04', '09:00:00')), '2026-12-04');
+  assert.equal(serviceDate(times, { trip: { start_date: '20261202' } }, now), '2026-12-02');
+});
+
+const base = serviceTime('2026-12-03', '17:00:00');
+const fake = (live: TripData['live'], cancelled = false): TripData => ({
+  now: base,
+  trip: 't',
+  route: '70',
+  type: 3,
+  color: null,
+  dest: 'Britomart',
+  via: null,
+  date: '2026-12-03',
+  stops: [0, 1, 2, 3, 4].map((i) => ({ id: 's' + i, seq: i + 1, at: base + i * 2 * MIN, pickup: 0, dropoff: 0 })),
+  live,
+  cancelled,
+});
+
+check('where the bus is: between the stop it left and the next, held short of the next until AT reports it', () => {
+  const left = fake({ seq: 2, kind: 'dep', time: base + 3 * MIN, delay: MIN, ts: base + 3 * MIN });
+  const p = progress(left, base + 4 * MIN);
+  assert.equal(p.reached, 1);
+  assert.equal(p.at, 1.5);
+  assert.ok(p.live && p.started && !p.done);
+  assert.equal(progress(left, base + 9 * MIN).at, 1.85);
+  assert.equal(eta(left, p, 3, base + 4 * MIN), base + 7 * MIN);
+  const coming = progress(fake({ seq: 3, kind: 'arr', time: base + 5 * MIN, delay: MIN, ts: base + 4 * MIN }), base + 4 * MIN);
+  assert.deepEqual([coming.reached, coming.at], [1, 1.5]);
+  const waiting = progress(fake({ seq: 1, kind: 'dep', time: base + MIN, delay: MIN, ts: base }), base);
+  assert.deepEqual([waiting.reached, waiting.at, waiting.started], [0, 0, false]);
+  // A predicted departure whose time has passed is still only a prediction until AT sees the bus move.
+  const late = progress(fake({ seq: 1, kind: 'dep', time: base + MIN, delay: MIN, ts: base - 4 * MIN }), base + 3 * MIN);
+  assert.deepEqual([late.reached, late.at, late.started], [0, 0, false]);
+  const timetable = progress(fake(null), base + 5 * MIN);
+  assert.deepEqual([timetable.reached, timetable.at, timetable.live], [2, 2.5, false]);
+  const shifted = progress({ ...fake(null), hint: 2 * MIN }, base + 5 * MIN);
+  assert.deepEqual([shifted.reached, shifted.at, shifted.delay], [1, 1.5, 2 * MIN]);
+  assert.ok(!progress(fake(null), base - MIN).started);
+  assert.ok(progress(fake(null), base + 9 * MIN).done);
+});
+
+check('a bus overdue at its next stop moves every later stop on, instead of all reading "now"', () => {
+  const t = fake({ seq: 2, kind: 'dep', time: base + 2 * MIN, delay: 0, ts: base + 2 * MIN });
+  const now = base + 14 * MIN;
+  const p = progress(t, now);
+  assert.equal(eta(t, p, 2, now), now);
+  assert.equal(eta(t, p, 3, now), base + 16 * MIN);
+  assert.equal(eta(t, p, 4, now), base + 18 * MIN);
+});
+
+check('the line shows a few stops around the bus and the stop that matters', () => {
+  assert.deepEqual(span(43, 9.5, 12, 7, 3), { from: 8, to: 15 });
+  assert.deepEqual(span(43, 1, 30, 7, 3), { from: 23, to: 33 });
+  assert.deepEqual(span(43, 33.5, 37, 6, 2, 12), { from: 32, to: 39 });
+});
+
+check('reminders: a few stops before, the next stop, and where to get off', () => {
+  const t = fake(null);
+  const at = (m: number) => progress(t, base + m * MIN);
+  const seen = (seq: number, kind: 'arr' | 'dep', m: number) => fake({ seq, kind, time: base + m * MIN, delay: 0, ts: base + m * MIN });
+  const leads = { arrive: 2, getoff: 1 };
+  const wait = { board: 3, dest: null, arrive: true, getoff: false, fired: [] as string[] };
+  assert.deepEqual(due(wait, t, at(2.5), base + 2.5 * MIN, leads), ['arrive-lead']);
+  assert.deepEqual(due(wait, t, at(4.5), base + 4.5 * MIN, leads), ['arrive-next']);
+  wait.fired.push('arrive-lead', 'arrive-next');
+  assert.deepEqual(due(wait, t, at(6), base + 6 * MIN, leads), []);
+  const gone = seen(4, 'dep', 6);
+  assert.ok(finished(wait, gone, progress(gone, base + 6.5 * MIN), base + 6.5 * MIN));
+  // The timetable alone never ends a reminder early: only well after the trip should have finished.
+  assert.ok(!finished(wait, t, at(6.5), base + 6.5 * MIN));
+  assert.ok(finished(wait, t, at(40), base + 40 * MIN));
+  const ride = { board: 1, dest: 4, arrive: false, getoff: true, fired: [] as string[] };
+  assert.deepEqual(due(ride, t, at(4.5), base + 4.5 * MIN, { arrive: 2, getoff: 2 }), ['getoff-lead']);
+  assert.deepEqual(due(ride, t, at(6.5), base + 6.5 * MIN, leads), ['getoff-next']);
+  const riding = seen(4, 'dep', 6);
+  assert.ok(!finished(ride, riding, progress(riding, base + 6.5 * MIN), base + 6.5 * MIN));
+  // "Get off now" needs AT to see the bus at the stop; the timetable saying so is not enough.
+  assert.deepEqual(due(ride, t, at(8.5), base + 8.5 * MIN, leads), []);
+  const there = seen(5, 'arr', 8);
+  assert.deepEqual(due(ride, there, progress(there, base + 8.5 * MIN), base + 8.5 * MIN, leads), ['getoff-here']);
+  const origin = { board: 0, dest: null, arrive: true, getoff: false, fired: [] as string[] };
+  assert.deepEqual(due(origin, t, at(-3), base - 3 * MIN, leads), []);
+  assert.deepEqual(due(origin, t, at(-1), base - MIN, leads), ['depart-soon']);
+  // Only an old prediction of when it leaves, and that time a minute and a half gone: not "leaving soon" any more.
+  const predicted = fake({ seq: 1, kind: 'dep', time: base, delay: 0, ts: base - 5 * MIN });
+  const later = base + 1.5 * MIN;
+  assert.equal(progress(predicted, later).started, false);
+  assert.deepEqual(due(origin, predicted, progress(predicted, later), later, leads), []);
+  assert.deepEqual(due(origin, predicted, progress(predicted, base - MIN), base - MIN, leads), ['depart-soon']);
+  assert.deepEqual(due(wait, fake(null, true), at(4.5), base + 4.5 * MIN, leads), []);
+});
+
+check('weather codes in Chinese, with a day and a night icon', () => {
+  assert.deepEqual(sky(2, true), { text: '多云', icon: 'cloud-sun' });
+  assert.deepEqual(sky(0, false), { text: '晴', icon: 'moon' });
+  assert.equal(sky(63, true).text, '中雨');
+  assert.equal(sky(4, true).text, '');
+});
+
+const planBody = JSON.parse(readFileSync('test/fixtures/plan.json', 'utf8'));
+
+check('routes: AT trips and stops from Transitous, signs in sign case, walks measured', () => {
+  const plans = parsePlans(planBody);
+  assert.ok(plans);
+  assert.equal(plans.length, 2);
+  const direct = plans[0];
+  assert.deepEqual(direct.legs.map((l) => l.kind), ['walk', 'ride', 'walk']);
+  assert.equal(direct.transfers, 0);
+  assert.equal(direct.walk, 94 + 133);
+  const r = rides(direct)[0];
+  assert.equal(r.trip, '1153-07005-67200-2-95b49052');
+  assert.equal(r.route, '70');
+  assert.equal(r.dest, 'Britomart');
+  assert.equal(r.color, null);
+  assert.deepEqual([r.from.id, r.from.code, r.from.platform, r.from.name], ['6231-190b2aaa', '6231', 'A', 'Botany Town Centre']);
+  assert.equal(r.to.name, 'Commerce Street');
+  assert.equal(ridden(direct), r.stops.length + 1);
+  assert.equal(direct.legs[0].from.name, '', 'START is no name');
+  assert.ok(direct.dep < r.dep && r.arr < direct.arr);
+  const change = plans[1];
+  assert.equal(change.transfers, 1);
+  assert.deepEqual(change.legs.map((l) => (l.kind === 'ride' ? l.route : 'walk')), ['walk', '70', 'walk', 'INN', 'walk']);
+  assert.equal(rides(change)[1].color, '56AF31');
+  assert.equal(rides(change)[1].from.platform, 'A');
+});
+
+check('routes: a ride on anything but AT drops the route, a zero walk between rides is left out', () => {
+  const copy = JSON.parse(JSON.stringify(planBody));
+  copy.itineraries[0].legs[1].tripId = '20261203_18:40_nz-wko_BUSIT_12345';
+  const change = copy.itineraries[1];
+  const walk = change.legs[2];
+  walk.distance = 0;
+  walk.endTime = walk.startTime;
+  const plans = parsePlans(copy);
+  assert.ok(plans);
+  assert.equal(plans.length, 1);
+  assert.deepEqual(plans[0].legs.map((l) => l.kind), ['walk', 'ride', 'ride', 'walk']);
+  assert.equal(parsePlans({ error: 'x' }), null);
+  assert.equal(parseWalk({ direct: [{ duration: 600, legs: [{ mode: 'WALK', distance: 712.4 }] }] })?.metres, 712);
+  assert.equal(parseWalk(planBody), null);
+});
+
+check('places by name: addresses and places in Auckland once each, with the local area', () => {
+  const places = JSON.parse(readFileSync('test/fixtures/places.json', 'utf8'));
+  const zh = parsePlaces(places.zh);
+  assert.deepEqual(zh.map((p) => p.name), ['奥克兰大学', '奥克兰大学国际学院'], 'the traditional spelling of the same point is dropped');
+  assert.equal(zh[0].sub, 'Albert-Eden');
+  const en = parsePlaces(places.en);
+  assert.ok(en.every((p) => p.kind === 'place' || p.kind === 'address'), 'no stops');
+  assert.ok(en.some((p) => p.name === 'Sylvia Park' && p.what.startsWith('shop')));
+  assert.equal(parsePlaces([{ type: 'PLACE', name: 'Te Papa', lat: -41.29, lon: 174.78 }]).length, 0);
+  assert.ok(inAuckland(-36.85, 174.76) && !inAuckland(-41.29, 174.78));
+});
+
+check('route tabs: soonest there, fewest changes, least walking', () => {
+  const p = (dep: number, arr: number, transfers: number, walk: number): Plan => ({ dep, arr, transfers, walk, legs: [] });
+  const list = [p(0, 60, 1, 400), p(5, 60, 0, 300), p(0, 55, 2, 900), p(10, 70, 0, 100)];
+  assert.deepEqual(ordered(list, 'best').map((x) => list.indexOf(x)), [2, 1, 0, 3]);
+  assert.deepEqual(ordered(list, 'transfers').map((x) => list.indexOf(x)), [1, 3, 0, 2]);
+  assert.deepEqual(ordered(list, 'walk').map((x) => list.indexOf(x)), [3, 1, 0, 2]);
+});
+
+check('route paths, steps to follow, and where a ride gets on and off', () => {
+  assert.deepEqual(decodeLine('_p~iF~ps|U_ulLnnqC_mqNvxq\x60@', 5), [
+    [-120.2, 38.5],
+    [-120.95, 40.7],
+    [-126.453, 43.252],
+  ]);
+  const plans = parsePlans(planBody);
+  assert.ok(plans);
+  const path = decodeLine(plans[0].legs[1].line, plans[0].legs[1].prec);
+  assert.ok(path.length > 100 && path.every((c) => inAuckland(c[1], c[0])));
+  assert.deepEqual(stepsOf(plans[1]).map((s) => s.kind + s.leg), ['walk0', 'wait1', 'ride1', 'walk2', 'wait3', 'ride3', 'walk4', 'done5']);
+  const loop = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'a' }, { id: 'd' }];
+  assert.deepEqual(boardAndDest(loop, 'a', 'd'), [0, 4]);
+  assert.deepEqual(boardAndDest(loop, 'c', 'a'), [2, 3]);
+  assert.equal(boardAndDest(loop, 'd', 'a'), null);
+});
+
+
+if (failed) {
+  console.log(failed + ' failed');
+  process.exit(1);
+}
+console.log('all checks passed');

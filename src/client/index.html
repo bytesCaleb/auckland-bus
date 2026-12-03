@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" id="tc-light" content="#0e826b" media="(prefers-color-scheme: light)">
+<meta name="theme-color" id="tc-dark" content="#0d4b40" media="(prefers-color-scheme: dark)">
+<meta name="description" content="奥克兰公交、火车和渡轮实时到站，到站和下车提醒，中文搜站，停运改道通知中文版。">
+<title>奥克兰公交到站</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="maplibre" content="{{maplibre}}">
+<link rel="stylesheet" href="/assets/{{css}}">
+</head>
+<body>
+{{icons}}
+<div id="view"></div>
+<div class="watchbar" id="watchbar" hidden></div>
+<nav class="tabbar" id="tabbar" hidden><div class="tabbar-in"><a class="tab" href="/" data-tab="home"><svg class="icon n" aria-hidden="true"><use href="#i-bus-front"></use></svg>实时公交</a><a class="tab" href="/r" data-tab="route"><svg class="icon n" aria-hidden="true"><use href="#i-route"></use></svg>查路线</a><a class="tab" href="/me" data-tab="me"><svg class="icon n" aria-hidden="true"><use href="#i-circle-user-round"></use></svg>我的</a></div></nav>
+<div class="banner" id="banner" role="alert" aria-hidden="true"><span class="chip" id="b-chip"></span><button type="button" class="b-main" id="b-main"><b class="bt roll" id="b-t"></b><span class="bs roll" id="b-s"></span></button><button type="button" class="b-x" id="b-x" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+<div class="sheet-wrap" id="sheet" hidden><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><span id="sheet-title"></span><button type="button" class="nav-btn" data-close aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div><div class="sheet-body" id="sheet-body"></div></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/assets/{{js}}" defer></script>
+</body>
+</html>

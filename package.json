@@ -1,0 +1,22 @@
+{
+  "name": "auckland-bus",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "tsc --noEmit && tsc --noEmit -p src/client && tsc --noEmit -p test && node scripts/build.mjs && esbuild test/check.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.wrangler/check.mjs && node .wrangler/check.mjs",
+    "preview": "node scripts/build.mjs && node scripts/preview.mjs",
+    "deploy": "node scripts/build.mjs && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "lucide-static": "^1.86.0",
+    "maplibre-gl": "^6.20.0",
+    "playwright": "^1.58.2",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.170.0"
+  }
+}

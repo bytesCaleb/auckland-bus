@@ -1,0 +1,249 @@
+[
+ {
+  "zh": "怀特玛塔车站",
+  "alias": [
+   "怀特玛特车站",
+   "布里托玛特",
+   "布里托玛特交通中心"
+  ],
+  "en": "Waitematā Station (Britomart)",
+  "kind": "station",
+  "keywords": [
+   "Waitemata Train Station",
+   "Britomart"
+  ]
+ },
+ {
+  "zh": "天空塔",
+  "alias": [
+   "天空之塔",
+   "天空城"
+  ],
+  "en": "Sky Tower",
+  "kind": "landmark",
+  "keywords": [
+   "Sky Tower",
+   "SkyCity"
+  ]
+ },
+ {
+  "zh": "奥克兰博物馆",
+  "alias": [
+   "奥克兰战争纪念博物馆"
+  ],
+  "en": "Auckland War Memorial Museum",
+  "kind": "landmark",
+  "keywords": [
+   "Auckland Museum"
+  ]
+ },
+ {
+  "zh": "奥克兰大学",
+  "alias": [],
+  "en": "University of Auckland",
+  "kind": "campus",
+  "keywords": [
+   "University of Auckland",
+   "Auckland Universities",
+   "University General Library"
+  ]
+ },
+ {
+  "zh": "奥克兰理工大学",
+  "alias": [],
+  "en": "AUT",
+  "kind": "campus",
+  "keywords": [
+   "AUT"
+  ]
+ },
+ {
+  "zh": "梅西大学",
+  "alias": [],
+  "en": "Massey University (Albany)",
+  "kind": "campus",
+  "keywords": [
+   "Massey University"
+  ]
+ },
+ {
+  "zh": "奥克兰市医院",
+  "alias": [],
+  "en": "Auckland City Hospital",
+  "kind": "hospital",
+  "keywords": [
+   "Auckland City Hospital",
+   "Auckland Hospital"
+  ]
+ },
+ {
+  "zh": "北岸医院",
+  "alias": [],
+  "en": "North Shore Hospital",
+  "kind": "hospital",
+  "keywords": [
+   "North Shore Hospital"
+  ]
+ },
+ {
+  "zh": "米德尔莫尔医院",
+  "alias": [],
+  "en": "Middlemore Hospital",
+  "kind": "hospital",
+  "keywords": [
+   "Middlemore Station and Hospital",
+   "Middlemore Train Station"
+  ]
+ },
+ {
+  "zh": "奥克兰机场",
+  "alias": [],
+  "en": "Auckland Airport",
+  "kind": "airport",
+  "keywords": [
+   "International Airport",
+   "Domestic Airport"
+  ]
+ },
+ {
+  "zh": "伊甸公园",
+  "alias": [],
+  "en": "Eden Park",
+  "kind": "landmark",
+  "keywords": [
+   "Eden Park"
+  ]
+ },
+ {
+  "zh": "一树山",
+  "alias": [
+   "独树山"
+  ],
+  "en": "One Tree Hill",
+  "kind": "landmark",
+  "keywords": [
+   "One Tree Hill"
+  ]
+ },
+ {
+  "zh": "安科雷加",
+  "alias": [],
+  "en": "Akoranga",
+  "kind": "interchange",
+  "keywords": [
+   "Akoranga"
+  ]
+ },
+ {
+  "zh": "怀希基岛",
+  "alias": [
+   "激流岛",
+   "怀赫科岛"
+  ],
+  "en": "Waiheke Island",
+  "kind": "island",
+  "keywords": [
+   "Waiheke",
+   "Matiatia",
+   "Kennedy Point",
+   "Oneroa"
+  ]
+ },
+ {
+  "zh": "朗伊托托岛",
+  "alias": [],
+  "en": "Rangitoto Island",
+  "kind": "island",
+  "keywords": [
+   "Rangitoto Wharf",
+   "Rangitoto Ferry Terminal"
+  ]
+ },
+ {
+  "zh": "新市场",
+  "alias": [],
+  "en": "Newmarket",
+  "kind": "area",
+  "keywords": [
+   "Newmarket"
+  ]
+ },
+ {
+  "zh": "帕奈尔",
+  "alias": [],
+  "en": "Parnell",
+  "kind": "area",
+  "keywords": [
+   "Parnell"
+  ]
+ },
+ {
+  "zh": "伊甸山",
+  "alias": [],
+  "en": "Mount Eden",
+  "kind": "area",
+  "keywords": [
+   "Mt Eden",
+   "Maungawhau"
+  ]
+ },
+ {
+  "zh": "惠灵顿山",
+  "alias": [],
+  "en": "Mount Wellington",
+  "kind": "area",
+  "keywords": [
+   "Mt Wellington"
+  ]
+ },
+ {
+  "zh": "教会湾",
+  "alias": [
+   "使命湾"
+  ],
+  "en": "Mission Bay",
+  "kind": "area",
+  "keywords": [
+   "Mission Bay"
+  ]
+ },
+ {
+  "zh": "豪威克",
+  "alias": [],
+  "en": "Howick",
+  "kind": "area",
+  "keywords": [
+   "Howick"
+  ]
+ },
+ {
+  "zh": "德文港",
+  "alias": [
+   "达文波特"
+  ],
+  "en": "Devonport",
+  "kind": "area",
+  "keywords": [
+   "Devonport"
+  ]
+ },
+ {
+  "zh": "奥尔巴尼",
+  "alias": [],
+  "en": "Albany",
+  "kind": "area",
+  "keywords": [
+   "Albany"
+  ]
+ },
+ {
+  "zh": "马努考",
+  "alias": [],
+  "en": "Manukau",
+  "kind": "area",
+  "keywords": [
+   "Manukau Bus Station",
+   "Manukau Train Station"
+  ]
+ }
+]
