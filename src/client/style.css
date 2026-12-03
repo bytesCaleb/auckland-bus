@@ -529,6 +529,36 @@ ol {
   padding-top: 4px;
 }
 
+.gt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#near > .gt:first-child {
+  padding-top: 4px;
+}
+
+.gt-act {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: -10px -8px;
+  padding: 10px 8px;
+  color: var(--brand-ink);
+}
+
+.gt-act .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.gt-act:disabled {
+  color: var(--text-3);
+}
+
 .gnote {
   margin: 0;
   padding: 0 16px 4px;

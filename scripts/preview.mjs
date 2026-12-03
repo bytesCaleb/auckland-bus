@@ -5,6 +5,7 @@
 //   node scripts/preview.mjs video    two videos: waiting with an arrival reminder, and riding to a stop
 //   node scripts/preview.mjs route    the route pages, with Transitous answers from test/fixtures (the map needs a connection)
 //   node scripts/preview.mjs route-video  following a route step by step
+//   node scripts/preview.mjs nogps    a phone that does not share where it is, as often in WeChat
 
 import { chromium } from 'playwright';
 import { build as bundle } from 'esbuild';
@@ -158,13 +159,18 @@ async function open(name, size, o = {}) {
     locale: 'zh-CN',
     timezoneId: 'Pacific/Auckland',
     colorScheme: o.scheme ?? 'light',
-    geolocation: { latitude: -36.9326, longitude: 174.9118 },
-    permissions: ['geolocation'],
+    ...(o.ua ? { userAgent: o.ua } : {}),
+    ...(o.noGeo ? {} : { geolocation: { latitude: -36.9326, longitude: 174.9118 }, permissions: ['geolocation'] }),
     ...(video ? { recordVideo: { dir: join(OUT, 'raw'), size: { width: size.width * 2, height: size.height * 2 } } } : {}),
   });
   // A video is recorded at twice the size so the text stays sharp; the page is zoomed to match.
   if (video) await context.addInitScript(() => document.addEventListener('DOMContentLoaded', () => (document.documentElement.style.zoom = '2')));
   if (o.big) await context.addInitScript(() => localStorage.setItem('akl-bus-settings', JSON.stringify({ big: true })));
+  // A phone that never says where it is, as WeChat on some Android phones does.
+  if (o.hang) await context.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = () => {};
+    navigator.geolocation.watchPosition = () => 0;
+  });
   if (o.seed) await context.addInitScript((seed) => {
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
@@ -398,6 +404,74 @@ if (MODE === 'route') {
       await p.click('#about');
       await p.waitForTimeout(500);
       await shot('about');
+    }
+    await context.close();
+  }
+}
+
+// Phones that do not share where they are, as often in WeChat: a first visit, one with stops looked at before, one
+// with the position from yesterday (refused today, or still being waited for), and the notices and routes pages.
+if (MODE === 'nogps') {
+  const LAST = { lat: BOTANY.latitude, lon: BOTANY.longitude, at: T0 - 23 * 60 * MIN - 35 * MIN };
+  const WECHAT_IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50(0x1800323c) NetType/WIFI Language/zh_CN';
+  const WECHAT_ANDROID = 'Mozilla/5.0 (Linux; Android 13; V2227A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 XWEB/1160065 MMWEBSDK/20231202 MicroMessenger/8.0.47.2560(0x28002F30) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
+  const RECENT = { 'akl-bus-recent': ['1760', '133', '31713'] };
+  const REFUSED = { 'akl-bus-geo': 0, 'akl-bus-last': LAST };
+  const cases = [
+    ['iphone', IPHONE, {}, 'first', {}],
+    ['iphone', IPHONE, {}, 'recent', RECENT],
+    ['iphone', IPHONE, {}, 'last', REFUSED],
+    ['iphone', IPHONE, { hang: true }, 'locating', { 'akl-bus-geo': 1, 'akl-bus-last': LAST }],
+    ['dark', IPHONE, { scheme: 'dark' }, 'last', REFUSED],
+    ['dark', IPHONE, { scheme: 'dark' }, 'first', {}],
+    ['big', IPHONE, { big: true }, 'first', {}],
+    ['big', IPHONE, { big: true }, 'last', REFUSED],
+    ['android', ANDROID, {}, 'recent', RECENT],
+  ];
+  for (const [name, size, o, label, seed] of cases) {
+    const ua = name === 'android' ? WECHAT_ANDROID : WECHAT_IPHONE;
+    const { p, context, shot, go } = await open(name, size, { ...o, noGeo: true, seed, ua });
+    await p.goto(base + '/');
+    await p.waitForSelector('#near > *');
+    await p.waitForTimeout(1500);
+    await shot('home-' + label);
+    if (name === 'iphone' && label === 'first') {
+      // Refused: WeChat needs the phone to let it use the position, and the page to be allowed in WeChat.
+      await p.click('[data-locate]');
+      await p.waitForSelector('#toast.show');
+      await p.waitForTimeout(300);
+      await shot('home-refused');
+      await p.waitForTimeout(2800);
+    }
+    if (name === 'iphone' && (label === 'first' || label === 'last')) {
+      await go('/n');
+      await p.waitForTimeout(1500);
+      await shot('notices-' + label);
+      await go(PLANS);
+      await p.waitForSelector('#plans > *');
+      await p.waitForTimeout(1500);
+      await shot('plans-' + label);
+      if (label === 'last') {
+        await p.click('[data-from-last]');
+        await p.waitForSelector('.plan .p-sum');
+        await p.waitForTimeout(1200);
+        await shot('plans-from-last');
+      }
+      await go('/r/from');
+      await p.waitForTimeout(800);
+      await shot('from-' + label);
+      if (label === 'last') {
+        // Allowed after all: the home page moves from yesterday's position to where the phone is now.
+        await context.grantPermissions(['geolocation']);
+        await context.setGeolocation({ latitude: -36.8443, longitude: 174.7687 });
+        await go('/');
+        await p.waitForSelector('.gt-act');
+        await p.click('.gt-act');
+        await p.waitForFunction(() => !document.querySelector('.gt-act'));
+        await p.waitForTimeout(1500);
+        await shot('home-located');
+        console.log('kept position', await p.evaluate(() => localStorage.getItem('akl-bus-last')));
+      }
     }
     await context.close();
   }

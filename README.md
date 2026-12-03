@@ -24,6 +24,9 @@ Cloudflare's free plan.
   names Open-Meteo's weather codes in Chinese. The phone fetches the weather from Open-Meteo itself, for a spot
   rounded to about a kilometre. Reminders only work while the page is open; it asks the phone to keep the screen on
   while one is set.
+- Without a position (refused, slow, or not asked for yet, as often in WeChat) the home page and the notices show the
+  stops near the phone's last known position, kept on the phone for 30 days, else the stops looked at last, else a
+  few popular places; route search offers the last position as a start.
 - `src/client/places.json`: Chinese place names, each one taken from a source (mostly Chinese Wikipedia) and
   approved by the maintainer, with the AT stop-name words that find its stops.
 
@@ -32,6 +35,7 @@ Cloudflare's free plan.
     npm run preview video          # two short videos: waiting with an arrival reminder, and riding to a stop
     npm run preview route          # the route pages; the map needs a connection
     npm run preview route-video    # following a route step by step
+    npm run preview nogps          # a phone that does not share where it is
     npm run deploy
 
 The previews use AT's real stop list, a real route 70 timetable (`test/fixtures/stoptimes.json`), a real Transitous

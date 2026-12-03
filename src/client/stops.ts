@@ -146,6 +146,9 @@ export function placeStops(stops: Stop[], place: Place): Stop[] {
   return collapse(stops, hits).sort((a, b) => Number(b.station) - Number(a.station) || a.name.localeCompare(b.name));
 }
 
+/** Where many people go, offered on the home page of a phone that has not said where it is and has no stop to show. */
+export const POPULAR = ['怀特玛塔车站', '奥克兰机场', '奥克兰市医院', '北岸医院', '米德尔莫尔医院', '奥克兰大学', '新市场', '马努考'];
+
 const CJK = /[\u3400-\u9fff]/;
 
 export interface Results {

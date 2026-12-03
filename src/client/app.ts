@@ -1,7 +1,7 @@
 import placesData from './places.json';
 import { drawPlan, type PlanMap } from './map';
 import { boardAndDest, inAuckland, minutes, ordered, ridden, rides, stepsOf, type Order, type Plan, type PlanStop, type RideLeg, type Step } from './plan';
-import { build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
+import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
 import { IMPLIED, due, eta, finished, progress, span, type AlertKey, type Progress, type TripData, type WatchState } from './trip';
 import { sky } from './weather';
 
@@ -185,6 +185,7 @@ const places = placesData as Place[];
 const APP = '奥克兰公交到站';
 const STOPS_KEY = 'akl-bus-stops-v1';
 const GEO_KEY = 'akl-bus-geo';
+const LAST_KEY = 'akl-bus-last';
 const RECENT_KEY = 'akl-bus-recent';
 const SETTINGS_KEY = 'akl-bus-settings';
 const WATCH_KEY = 'akl-bus-watch';
@@ -205,6 +206,7 @@ const LABELS: Array<[string, string]> = [
   ['买菜', 'shopping-basket'],
 ];
 const MINUTE = 60_000;
+const DAY = 86_400_000;
 const CITY = { lat: -36.8485, lon: 174.7633 };
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const THEMES: Record<'band' | 'plain', [string, string]> = { band: ['#0e826b', '#0d4b40'], plain: ['#ffffff', '#1c1d20'] };
@@ -241,6 +243,7 @@ const toastEl = document.getElementById('toast') as HTMLElement;
 const bannerEl = document.getElementById('banner') as HTMLElement;
 const sheetEl = document.getElementById('sheet') as HTMLElement;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const WECHAT = /MicroMessenger/i.test(navigator.userAgent);
 
 let stops: Stop[] = [];
 let byCode = new Map<string, Stop>();
@@ -292,6 +295,8 @@ let follow = true;
 let geoWatch = -1;
 /** When the phone's position was last known, so an old one is not taken for where it is now. */
 let hereAt = 0;
+/** When the position was last kept on the phone. */
+let lastKept = 0;
 let pickQuery = '';
 let pickRows: Spot[] = [];
 let pickRemote: { q: string; list: Array<Spot & { what: string }> | null } = { q: '', list: null };
@@ -807,7 +812,7 @@ function stopRow(s: Stop, dist?: number, place = ''): string {
 function placeRow(p: Place): string {
   const count = ready ? placeStops(stops, p).length : 0;
   return (
-    '<a class="row" href="' + urlOf({ v: 'place', zh: p.zh }) + '"><span class="lead">' + icon('map-pin') + '</span>' +
+    '<a class="row" href="' + urlOf({ v: 'place', zh: p.zh }) + '"><span class="lead">' + icon(KIND_ICON[p.kind] ?? 'map-pin') + '</span>' +
     '<span class="t"><span class="nm">' + esc(p.zh) + '</span><span class="meta">' + esc(p.en) + (count ? ' · ' + count + ' 个站' : '') + '</span></span>' +
     icon('chevron-right', 'chev') + '</a>'
   );
@@ -944,37 +949,80 @@ function locateRow(text: string): string {
   );
 }
 
+/**
+ * What the home page lists: the stops near the phone, else near where it was last time, else the stops looked at
+ * last. Phones often do not say where they are: refused, slow, or WeChat on a phone without Google's services.
+ */
+type Basis = { kind: 'here' | 'last'; lat: number; lon: number; at: number } | { kind: 'recent'; codes: string[] } | null;
+
+function basis(): Basis {
+  if (here) return { kind: 'here', lat: here.lat, lon: here.lon, at: hereAt };
+  const last = lastSpot();
+  if (last) return { kind: 'last', ...last };
+  const codes = recentCodes()
+    .filter((c) => !ready || byCode.has(c))
+    .slice(0, 3);
+  return codes.length ? { kind: 'recent', codes } : null;
+}
+
+/** The first stops the home page shows, whose departures and notices are fetched. */
+function baseCodes(b: Basis): string[] {
+  if (!b || !ready) return [];
+  if (b.kind === 'recent') return b.codes;
+  return nearby(stops, b.lat, b.lon, 3).map((x) => x.stop.code);
+}
+
+/** The line above stops shown without a position now: what they are, and a button to look again. */
+function fallbackHead(b: Basis): string {
+  if (!b || b.kind === 'here') return '';
+  return (
+    '<div class="gt gt-row"><span>' + (b.kind === 'last' ? '上次的位置 · ' + ago(b.at) : '最近看过') + '</span>' +
+    '<button type="button" class="gt-act" data-locate' + (locating ? ' disabled' : '') + '>' + icon('locate-fixed') + '<span>' + (locating ? '正在定位…' : '定位') + '</span></button></div>'
+  );
+}
+
 function paintNear(): void {
   const box = document.getElementById('near');
   if (!box) return;
-  if (!here) {
+  const b = basis();
+  if (!b) {
     homeCodes = [];
-    box.innerHTML = locateRow('显示附近的站');
+    const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
+    box.innerHTML = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
     return;
   }
+  const head = fallbackHead(b);
   if (!ready) {
-    box.innerHTML = skeletonCard(0) + skeletonCard(1) + skeletonCard(2);
+    homeCodes = [];
+    box.innerHTML = head + [0, 1, 2].slice(0, b.kind === 'recent' ? b.codes.length : 3).map((i) => skeletonCard(i)).join('');
     return;
   }
-  const list = nearby(stops, here.lat, here.lon, 15);
+  if (b.kind === 'recent') {
+    homeCodes = b.codes;
+    box.innerHTML = head + b.codes.map((c, i) => stopCard(byCode.get(c) as Stop, undefined, i)).join('');
+    void refreshHome(false);
+    return;
+  }
+  const list = nearby(stops, b.lat, b.lon, 15);
   if (!list.length) {
     homeCodes = [];
-    box.innerHTML = '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
+    box.innerHTML = head + '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
     return;
   }
   const top = list.slice(0, 3);
   const rest = list.slice(3);
   homeCodes = top.map((x) => x.stop.code);
   box.innerHTML =
+    head +
     top.map((x, i) => stopCard(x.stop, x.dist, i)).join('') +
     (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist)).join('') + '</div>' : '');
   void refreshHome(false);
 }
 
-function stopCard(s: Stop, dist: number, i: number): string {
+function stopCard(s: Stop, dist: number | undefined, i: number): string {
   return (
     '<section class="card sc rise" style="--i:' + i + '"><a class="sc-head" href="/s/' + esc(s.code) + '">' + icon(modeIcon(s.mode)) +
-    '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(cardMeta(s) + ' · ' + distance(dist)) + '</span></span>' +
+    '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(cardMeta(s) + (dist === undefined ? '' : ' · ' + distance(dist))) + '</span></span>' +
     icon('chevron-right', 'chev') + '</a><div class="sc-deps" id="cd-' + esc(s.code) + '">' + cardDeps(s.code) + '</div></section>'
   );
 }
@@ -1068,7 +1116,7 @@ function paintWeather(): void {
 
 /** Open-Meteo straight from the phone, for a spot rounded to about a kilometre; kept for 15 minutes. */
 async function loadWeather(retry = true): Promise<void> {
-  const spot = here ?? CITY;
+  const spot = here ?? lastSpot() ?? CITY;
   const lat = spot.lat.toFixed(2);
   const lon = spot.lon.toFixed(2);
   const key = lat + ',' + lon;
@@ -1106,6 +1154,42 @@ async function loadWeather(retry = true): Promise<void> {
   }
 }
 
+/** Where the phone last said it was, kept on the phone for 30 days. */
+function lastSpot(): { lat: number; lon: number; at: number } | null {
+  const v = readJson<{ lat?: unknown; lon?: unknown; at?: unknown }>(LAST_KEY);
+  if (!v || typeof v.lat !== 'number' || typeof v.lon !== 'number' || typeof v.at !== 'number') return null;
+  return Date.now() - v.at > 30 * DAY ? null : { lat: v.lat, lon: v.lon, at: v.at };
+}
+
+function setHere(lat: number, lon: number): void {
+  here = { lat, lon };
+  hereAt = Date.now();
+  // Kept to about ten metres, and not more than twice a minute while a journey follows the phone.
+  if (hereAt - lastKept < 30_000) return;
+  lastKept = hereAt;
+  write(LAST_KEY, JSON.stringify({ lat: Math.round(lat * 1e4) / 1e4, lon: Math.round(lon * 1e4) / 1e4, at: hereAt }));
+}
+
+/** 今天 18:05, 昨天 18:05, or the date for anything older. */
+function ago(ms: number): string {
+  const now = Date.now();
+  if (day(ms) === day(now)) return '今天 ' + clock(ms);
+  if (day(ms) === day(now - DAY)) return '昨天 ' + clock(ms);
+  return day(ms);
+}
+
+/** The last position as somewhere to start a route, named after the stop beside it if there is one. */
+function lastStart(): { spot: Spot; meta: string } | null {
+  const last = lastSpot();
+  if (!last) return null;
+  const near = ready ? nearby(stops, last.lat, last.lon, 1, 400)[0]?.stop.name : undefined;
+  const when = ago(last.at);
+  return {
+    spot: { name: near ? near + ' 附近' : '上次的位置', sub: near ? '上次的位置 · ' + when : when, lat: last.lat, lon: last.lon },
+    meta: near ? near + ' 附近 · ' + when : when,
+  };
+}
+
 function locate(auto: boolean): void {
   if (!('geolocation' in navigator)) {
     if (!auto) toast('这个浏览器不能定位，可以直接搜索');
@@ -1118,8 +1202,7 @@ function locate(auto: boolean): void {
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       locating = false;
-      here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-      hereAt = Date.now();
+      setHere(pos.coords.latitude, pos.coords.longitude);
       write(GEO_KEY, '1');
       if (view.v === 'home') {
         paintNear();
@@ -1137,7 +1220,7 @@ function locate(auto: boolean): void {
       if (view.v === 'notices') paintNoticeList();
       if (view.v === 'plans') paintPlans();
       else if (view.v === 'plan') afterPlans(view);
-      if (!auto) toast(err.code === 1 ? '没有定位权限，可以直接搜索' : '定位没有成功，可以直接搜索');
+      if (!auto) toast(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索');
     },
     { enableHighAccuracy: true, timeout: 12_000, maximumAge: MINUTE },
   );
@@ -1148,34 +1231,38 @@ function locate(auto: boolean): void {
 function renderNotices(): void {
   document.title = '公告 · ' + APP;
   root.innerHTML = header('公告') + '<div class="page"><div id="nlist"></div>' + credit(false) + '</div>';
+  homeCodes = baseCodes(basis());
   paintNoticeList();
   if (!here && !locating && read(GEO_KEY) === '1') locate(true);
   void ensureHome().then(paintNoticeList);
 }
 
 async function ensureHome(): Promise<void> {
-  if (!here || !ready) return;
-  if (!homeCodes.length) homeCodes = nearby(stops, here.lat, here.lon, 3).map((x) => x.stop.code);
-  await refreshHome(false);
+  if (!ready) return;
+  homeCodes = baseCodes(basis());
+  if (homeCodes.length) await refreshHome(false);
 }
 
 function paintNoticeList(): void {
   const box = document.getElementById('nlist');
   if (!box) return;
-  if (!here) {
+  const base = basis();
+  if (!base) {
     box.innerHTML = locateRow('显示附近站点的通知');
     return;
   }
+  const head = fallbackHead(base);
   const list = nearbyNotices();
   const loading = !ready || homeCodes.some((c) => {
     const b = boards.get(c);
     return !b || (!b.data && !b.failed);
   });
   if (!list.length) {
-    box.innerHTML = '<div class="card">' + (loading ? skeletonRows(3) : '<p class="empty">附近站点现在没有通知</p>') + '</div>';
+    const none = base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知';
+    box.innerHTML = head + '<div class="card">' + (loading ? skeletonRows(3) : '<p class="empty">' + none + '</p>') + '</div>';
     return;
   }
-  box.innerHTML = '<div class="card">' + list.map((x) => noticeRow(x.n, x.where)).join('') + '</div>';
+  box.innerHTML = head + '<div class="card">' + list.map((x) => noticeRow(x.n, x.where)).join('') + '</div>';
 }
 
 // ---- a place
@@ -2455,7 +2542,16 @@ function paintPick(): void {
   if (!q) {
     let html = '';
     if (v.field === 'from') {
-      html += '<div class="card"><button type="button" class="row action" data-spot="here"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">我的位置</span></span></button></div>';
+      // Without a position now, the last one is offered as well.
+      const last = here ? null : lastStart();
+      let more = '';
+      if (last) {
+        more = spotRow(last.spot, 'spot', pickRows.length, 'history');
+        pickRows.push(last.spot);
+      }
+      html +=
+        '<div class="card"><button type="button" class="row action" data-spot="here"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">我的位置</span></span></button>' +
+        more + '</div>';
     }
     if (v.field !== 'save') {
       for (const s of loadSaved()) add(savedSpot(s), iconOf(s.label));
@@ -2642,9 +2738,14 @@ function paintPlans(): void {
   const now = Date.now();
   // No position for 我的位置, and nothing still to catch from the routes found before: ask for it.
   if (planState === 'nogps' && (!set || !set.plans.some((p) => p.dep > now - MINUTE))) {
+    const last = lastStart();
     box.innerHTML =
       '<div class="card">' + (locating ? '<div class="row"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">正在定位…</span></span></div>' :
         '<button type="button" class="row action" data-locate><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">使用我的位置</span></span></button>') +
+      (last
+        ? '<button type="button" class="row" data-from-last><span class="lead">' + icon('history') + '</span><span class="t"><span class="nm">从上次的位置出发</span>' +
+          '<span class="meta">' + esc(last.meta) + '</span></span>' + icon('chevron-right', 'chev') + '</button>'
+        : '') +
       '<button type="button" class="row" data-field="from"><span class="lead">' + icon('map-pin') + '</span><span class="t"><span class="nm">改选起点</span></span>' + icon('chevron-right', 'chev') + '</button></div>';
     return;
   }
@@ -3217,10 +3318,9 @@ function startGeo(): void {
   if (geoWatch >= 0 || !('geolocation' in navigator)) return;
   geoWatch = navigator.geolocation.watchPosition(
     (pos) => {
-      here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-      hereAt = Date.now();
+      setHere(pos.coords.latitude, pos.coords.longitude);
       write(GEO_KEY, '1');
-      if (pmap && journey) pmap.me(here.lat, here.lon, follow && stepNow(journey).kind === 'walk');
+      if (pmap && journey) pmap.me(pos.coords.latitude, pos.coords.longitude, follow && stepNow(journey).kind === 'walk');
       advanceJourney();
     },
     (err) => {
@@ -3414,6 +3514,16 @@ function routeClick(target: Element): boolean {
   const spot = target.closest<HTMLElement>('[data-spot]');
   if (spot) {
     chooseSpot(spot.dataset.spot ?? '');
+    return true;
+  }
+  if (target.closest('[data-from-last]')) {
+    const v = view;
+    const s = lastStart()?.spot;
+    if (s && (v.v === 'plans' || v.v === 'plan')) {
+      form.from = s;
+      saveForm();
+      go({ v: 'plans', from: endKey(s), to: v.to }, true);
+    }
     return true;
   }
   const saved = target.closest<HTMLElement>('[data-saved]');

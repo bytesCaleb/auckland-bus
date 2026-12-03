@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
+import { POPULAR, build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
 import placesData from '../src/client/places.json';
 import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
 import { parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
@@ -179,6 +179,11 @@ check('every place has names, keywords, and no name used twice', () => {
       seen.add(n);
     }
   }
+});
+
+check('the popular places offered without a position are all in the place list', () => {
+  for (const zh of POPULAR) assert.ok(places.some((p) => p.zh === zh), zh);
+  assert.equal(new Set(POPULAR).size, POPULAR.length);
 });
 
 const MIN = 60_000;
