@@ -17,4 +17,6 @@ binding = "NOTICES"
 id = "4b6913c3701e4e048f9bbe74faadd382"
 
 [observability]
-enabled = true
+# Off: Workers Logs kept every request for seven days with its URL (a route search's start and end) and the
+# visitor's IP. Left out, it would be on. `npx wrangler tail` still shows requests live without keeping them.
+enabled = false

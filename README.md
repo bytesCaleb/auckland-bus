@@ -54,6 +54,10 @@ own namespace with `npx wrangler kv namespace create NOTICES` and put its id the
 domain or set `workers_dev = true`. Change the contact address that requests to Transitous carry
 (`src/worker/index.ts`) and the one shown on the page (`src/client/app.ts`).
 
+Workers Logs are off in `wrangler.toml`: they would keep every request for seven days, with its URL (where a route
+search starts and ends) and the visitor's IP. The site keeps nothing about the people using it; what a phone
+remembers (recent stops, saved places, settings, its last position) stays in that phone's browser.
+
 ## Data and credits
 
 - Auckland Transport: stops, timetables, live positions and notices (CC BY 4.0). This is not an official AT service.
