@@ -1882,7 +1882,10 @@ function maybeDeps(): void {
   const p = progress(e.data, Date.now() + e.skew);
   if (tp.dest !== null && p.started && p.reached >= board) return;
   const b = boardOf(s.code);
+  const fresh = tp.board !== b;
   tp.board = b;
+  // A stop already in hand (its page was open a moment ago) gives the next bus now rather than at the next tick.
+  if (fresh && b.data) paintTrip();
   if (b.loading || Date.now() - b.tried < 120_000) return;
   // Like the trip itself: only while someone is looking, unless a reminder is on.
   if (watch?.trip !== tp.trip && Date.now() - lastInput > 10 * MINUTE) return;
@@ -4118,14 +4121,15 @@ function removeSaved(i: number): void {
 }
 
 function openAbout(): void {
+  // The only place the sources are named now that the pages carry no credit line, so their licences are here too.
   openSheet(
     '数据来源',
     '<div class="sheet-list">' +
-      source('https://at.govt.nz', 'Auckland Transport', '公交、火车和渡轮', 'bus-front') +
+      source('https://at.govt.nz', 'Auckland Transport', '公交、火车和渡轮 · CC BY 4.0', 'bus-front') +
       source('https://transitous.org/sources/', 'Transitous', '查路线', 'route') +
-      source('https://www.openstreetmap.org/copyright', 'OpenStreetMap', '地图和步行路线', 'map') +
+      source('https://www.openstreetmap.org/copyright', 'OpenStreetMap', '地图和步行路线 · ODbL', 'map') +
       source('https://openfreemap.org', 'OpenFreeMap', '地图图层', 'map-pinned') +
-      source('https://open-meteo.com', 'Open-Meteo', '天气', 'cloud-sun') +
+      source('https://open-meteo.com', 'Open-Meteo', '天气 · CC BY 4.0', 'cloud-sun') +
       source('https://www.deepl.com', 'DeepL', '通知翻译', 'megaphone') +
       '</div>',
   );

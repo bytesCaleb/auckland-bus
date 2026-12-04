@@ -627,14 +627,6 @@ ol {
   line-height: var(--lh-s);
 }
 
-.credit {
-  margin: 4px 16px 0;
-  color: var(--text-3);
-  font-size: var(--fs-s);
-  line-height: var(--lh-s);
-  text-align: center;
-}
-
 #results {
   padding-top: 12px;
 }

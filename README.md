@@ -72,7 +72,7 @@ remembers (recent stops, saved places, settings, its last position) stays in tha
 - MapLibre GL JS (BSD-3-Clause) and Lucide icons (ISC).
 - Test fixtures: Auckland Transport data (CC BY 4.0) and one Transitous answer.
 
-All of them are credited on the page as well.
+All of them are credited in the app as well, under 我的 → 数据来源, and the map carries its own attribution.
 
 ## Licence
 
