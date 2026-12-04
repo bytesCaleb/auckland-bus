@@ -35,8 +35,8 @@
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Roboto Mono", "Noto Sans Mono", monospace;
   --fs-xs: 11px;
   --lh-xs: 14px;
-  --fs-s: 12px;
-  --lh-s: 16px;
+  --fs-s: 13px;
+  --lh-s: 18px;
   --fs-m: 13px;
   --lh-m: 20px;
   --fs-b: 15px;
@@ -88,23 +88,23 @@
 
 html.big {
   --fs-xs: 13px;
-  --lh-xs: 16px;
-  --fs-s: 14px;
-  --lh-s: 20px;
-  --fs-m: 15px;
-  --lh-m: 22px;
-  --fs-b: 18px;
-  --lh-b: 26px;
-  --fs-l: 19px;
+  --lh-xs: 18px;
+  --fs-s: 16px;
+  --lh-s: 22px;
+  --fs-m: 16px;
+  --lh-m: 24px;
+  --fs-b: 19px;
+  --lh-b: 28px;
+  --fs-l: 20px;
   --lh-l: 28px;
-  --fs-xl: 20px;
-  --lh-xl: 28px;
-  --fs-eta: 24px;
-  --lh-eta: 28px;
-  --fs-h: 28px;
-  --lh-h: 36px;
-  --fs-num: 48px;
-  --lh-num: 56px;
+  --fs-xl: 21px;
+  --lh-xl: 30px;
+  --fs-eta: 26px;
+  --lh-eta: 32px;
+  --fs-h: 30px;
+  --lh-h: 38px;
+  --fs-num: 52px;
+  --lh-num: 60px;
 }
 
 body.has-tabs {
@@ -404,6 +404,7 @@ ol {
 }
 
 .nav-btn {
+  position: relative;
   flex: none;
   width: 40px;
   height: 40px;
@@ -411,6 +412,13 @@ ol {
   place-items: center;
   border-radius: 10px;
   transition: background-color 150ms var(--ease);
+}
+
+/* A 44 px target around the 40 px button, so the header keeps its measures. */
+.nav-btn::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
 }
 
 .nav-btn:active {
@@ -989,9 +997,16 @@ html.big .n-lines .chip {
 }
 
 .link {
+  position: relative;
   padding: 4px 0;
   color: var(--brand-ink);
   font-size: var(--fs-m);
+}
+
+.link::after {
+  content: "";
+  position: absolute;
+  inset: -10px -8px;
 }
 
 /* a trip */
