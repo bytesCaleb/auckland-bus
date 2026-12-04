@@ -725,7 +725,13 @@ a.item:active,
 
 .dist,
 .item .v {
-  flex: none;
+  /* The value gives way (to an ellipsis) before the label wraps, as with bigger text on a narrow phone. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-3);
   font-size: var(--fs-m);
 }

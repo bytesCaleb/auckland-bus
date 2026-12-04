@@ -1275,10 +1275,13 @@ async function refreshHome(manual: boolean): Promise<void> {
   );
   // The nearby cards waited as placeholders for these departures (see nearWait).
   if (nearWait && view.v === 'home' && !unknownCards(homeCodes)) paintNear();
+  if (recentWait && view.v === 'home' && !unknownCards(recentCards)) paintRecent();
   paintNoticeDot();
 }
 
 /** The stops looked at last: the first three as cards with their next departures, the rest as rows. */
+let recentWait = 0;
+
 function paintRecent(): void {
   const box = document.getElementById('recent');
   if (!box) return;
@@ -1293,9 +1296,24 @@ function paintRecent(): void {
     const list = codes.map((c) => byCode.get(c)).filter((s): s is Stop => !!s);
     const rest = list.slice(3);
     recentCards = list.slice(0, 3).map((s) => s.code);
-    html = list.length
-      ? list.slice(0, 3).map((s) => stopCard(s, dist(s))).join('') + (rest.length ? '<div class="card">' + rest.map((s) => stopRow(s, dist(s))).join('') + '</div>' : '')
-      : '<div class="card"><p class="empty">还没有看过的站</p></div>';
+    // As with the nearby cards (see nearWait): stops without a known number of lines wait together, 3 s at most from
+    // when the tab is opened, since their departures are fetched only while it is open.
+    const unknown = unknownCards(recentCards);
+    const showing = seg === 'recent';
+    if (!unknown || !showing) recentWait = 0;
+    else if (!recentWait) recentWait = Date.now();
+    if (unknown && (!showing || Date.now() - recentWait < 3000)) {
+      html = recentCards.map((code) => skeletonCard(code)).join('') + (rest.length ? '<div class="card">' + skeletonRows(rest.length) + '</div>' : '');
+      if (showing) {
+        window.setTimeout(() => {
+          if (view.v === 'home' && recentWait) paintRecent();
+        }, 3050 - (Date.now() - recentWait));
+      }
+    } else {
+      html = list.length
+        ? list.slice(0, 3).map((s) => stopCard(s, dist(s))).join('') + (rest.length ? '<div class="card">' + rest.map((s) => stopRow(s, dist(s))).join('') + '</div>' : '')
+        : '<div class="card"><p class="empty">还没有看过的站</p></div>';
+    }
   }
   if (setHtml(box, html)) fadeIn(box, 'r');
   paintCards();
