@@ -717,9 +717,11 @@ function parse(path: string): View {
   }
   const plans = /^\/r\/([^/]+)\/([^/]+)(?:\/(\d{1,2}))?\/?$/.exec(path);
   if (plans) {
-    if (!endOf(plans[1]) || !endOf(plans[2])) return { v: 'route' };
-    if (plans[3] === undefined) return { v: 'plans', from: plans[1], to: plans[2] };
-    return { v: 'plan', from: plans[1], to: plans[2], k: Number(plans[3]) };
+    const from = canonKey(plans[1]);
+    const to = canonKey(plans[2]);
+    if (!endOf(from) || !endOf(to)) return { v: 'route' };
+    if (plans[3] === undefined) return { v: 'plans', from, to };
+    return { v: 'plan', from, to, k: Number(plans[3]) };
   }
   return { v: 'home' };
 }
@@ -2407,14 +2409,21 @@ function saveJourney(): void {
 }
 
 /** How an end goes into the address: "here", or lat,lon,name. */
+// Cloudflare answers a path with a comma by redirecting to the same path with the comma as %2C, and the page then
+// read neither form after a reload or from a shared link. Keys use %2C themselves, and links with plain commas (shared
+// before) are read the same way.
+function canonKey(key: string): string {
+  return key.replace(/,|%2c/g, '%2C');
+}
+
 function endKey(e: End): string {
   // The name is cut to 40 characters, which keeps even a Chinese one within what endOf reads back.
-  return e === 'here' ? 'here' : e.lat.toFixed(5) + ',' + e.lon.toFixed(5) + ',' + encodeURIComponent(e.name.slice(0, 40));
+  return e === 'here' ? 'here' : e.lat.toFixed(5) + '%2C' + e.lon.toFixed(5) + '%2C' + encodeURIComponent(e.name.slice(0, 40));
 }
 
 function endOf(key: string): End | null {
   if (key === 'here') return 'here';
-  const m = /^(-?\d{1,3}\.\d{1,7}),(-?\d{1,3}\.\d{1,7}),(.{1,400})$/.exec(key);
+  const m = /^(-?\d{1,3}\.\d{1,7})%2C(-?\d{1,3}\.\d{1,7})%2C(.{1,400})$/.exec(canonKey(key));
   if (!m) return null;
   try {
     return spotOf({ name: decodeURIComponent(m[3]), sub: '', lat: Number(m[1]), lon: Number(m[2]) });
