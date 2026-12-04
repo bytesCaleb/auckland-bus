@@ -321,10 +321,12 @@ ol {
   display: none;
 }
 
+/* The band's buttons reach 44 px into its padding, so the band stays 52 px tall. */
 .clear {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+  margin: -2px 0;
   display: grid;
   place-items: center;
   color: var(--text-3);
@@ -334,9 +336,12 @@ ol {
   position: relative;
   flex: none;
   width: 48px;
+  min-height: 44px;
+  margin: -2px 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   color: #fff;
   font-size: 11px;
@@ -345,7 +350,7 @@ ol {
 
 .band-btn .dot {
   position: absolute;
-  top: 0;
+  top: 2px;
   right: 10px;
   width: 8px;
   height: 8px;
@@ -358,7 +363,8 @@ ol {
   display: none;
   flex: none;
   width: 48px;
-  height: 40px;
+  height: 44px;
+  margin: -2px 0;
   color: #fff;
 }
 
@@ -511,8 +517,8 @@ ol {
   align-items: center;
   gap: 4px;
   max-width: 60%;
-  margin: -10px -4px;
-  padding: 10px 4px;
+  margin: -12px -4px;
+  padding: 12px 4px;
   color: var(--hot-ink);
   font-size: var(--fs-m);
   line-height: var(--lh-m);
@@ -606,8 +612,8 @@ ol {
   flex: none;
   align-items: center;
   gap: 4px;
-  margin: -10px -8px;
-  padding: 10px 8px;
+  margin: -12px -8px;
+  padding: 12px 8px;
   color: var(--brand-ink);
 }
 
