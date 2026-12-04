@@ -510,13 +510,6 @@ function patchRows(box: HTMLElement, rows: Array<[string, string]>): void {
   for (const el of Array.from(box.children)) if (!kept.has(el)) el.remove();
 }
 
-function credit(withWeather: boolean): string {
-  return (
-    '<p class="credit">数据来自 <span class="nb">Auckland Transport</span>' + (withWeather ? '，天气来自 <span class="nb">Open-Meteo</span><br>' : '') +
-    '（<span class="nb">CC BY 4.0</span>）· 非官方网站</p>'
-  );
-}
-
 // ---- settings and the reminder kept across reloads
 
 function loadSettings(): Settings {
@@ -614,6 +607,7 @@ function afterStops(): void {
   } else if (view.v === 'trip') {
     if (tripPage) tripPage.strip = null;
     paintTrip(true);
+    maybeDeps();
   } else if (view.v === 'notices') {
     void ensureHome().then(paintNoticeList);
   } else if (view.v === 'pick') paintPick();
@@ -1151,6 +1145,20 @@ function setHtml(el: HTMLElement | null, html: string): boolean {
   return true;
 }
 
+/**
+ * When a stop the phone has not shown before is among the cards, how many lines it has is not known, and a card drawn
+ * with a guess would grow or shrink when its departures come, pushing the cards under it. Until the departures of all
+ * of them are in (3 s at most) the cards stay placeholders without names, and then they are drawn together.
+ */
+let nearWait = 0;
+
+function unknownCards(codes: string[]): boolean {
+  return codes.some((code) => {
+    const b = boards.get(code);
+    return !b?.data && !b?.failed && !counts().has(code);
+  });
+}
+
 function paintNear(): void {
   const body = document.getElementById('near-body');
   if (!body) return;
@@ -1158,23 +1166,40 @@ function paintNear(): void {
   setHtml(document.getElementById('near-head'), nearHead(b));
   let top: Array<{ s: Stop; dist?: number }> = [];
   let html: string;
+  let rest: Array<{ stop: Stop; dist: number }> = [];
+  let twin = new Set<string>();
   if (!b) {
     const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
     html = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
   } else if (!ready) {
     html = (b.kind === 'recent' ? b.codes : ['', '', '']).map((code) => skeletonCard(code)).join('');
-  } else if (b.kind === 'recent') {
-    top = b.codes.map((c) => ({ s: byCode.get(c) as Stop }));
-    html = top.map((x) => stopCard(x.s, x.dist)).join('');
   } else {
-    const list = nearby(stops, b.lat, b.lon, 15);
-    top = list.slice(0, 3).map((x) => ({ s: x.stop, dist: x.dist }));
-    const rest = list.slice(3);
-    const twin = twins(list.map((x) => x.stop));
-    html = list.length
-      ? top.map((x) => stopCard(x.s, x.dist)).join('') +
-        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist, '', twin.has(x.stop.code))).join('') + '</div>' : '')
-      : '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
+    let empty = false;
+    if (b.kind === 'recent') {
+      top = b.codes.map((c) => ({ s: byCode.get(c) as Stop }));
+    } else {
+      const list = nearby(stops, b.lat, b.lon, 15);
+      top = list.slice(0, 3).map((x) => ({ s: x.stop, dist: x.dist }));
+      rest = list.slice(3);
+      twin = twins(list.map((x) => x.stop));
+      empty = !list.length;
+    }
+    const codes = top.map((x) => x.s.code);
+    if (!unknownCards(codes)) nearWait = 0;
+    else if (!nearWait) nearWait = Date.now();
+    const waiting = nearWait > 0 && Date.now() - nearWait < 3000;
+    if (waiting) {
+      html = codes.map((code) => skeletonCard(code)).join('');
+      window.setTimeout(() => {
+        if (view.v === 'home' && nearWait) paintNear();
+      }, 3050 - (Date.now() - nearWait));
+    } else if (empty) {
+      html = '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
+    } else {
+      html =
+        top.map((x) => stopCard(x.s, x.dist)).join('') +
+        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist, '', twin.has(x.stop.code))).join('') + '</div>' : '');
+    }
   }
   homeCodes = top.map((x) => x.s.code);
   // Drawn again only when the stops listed change; their departures are brought up to date row by row.
@@ -1243,6 +1268,8 @@ async function refreshHome(manual: boolean): Promise<void> {
       fillDirection(code);
     }),
   );
+  // The nearby cards waited as placeholders for these departures (see nearWait).
+  if (nearWait && view.v === 'home' && !unknownCards(homeCodes)) paintNear();
   paintNoticeDot();
 }
 

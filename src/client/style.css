@@ -467,13 +467,6 @@ ol {
   overflow-wrap: break-word;
 }
 
-.nav-txt {
-  flex: none;
-  height: 40px;
-  padding: 0 8px;
-  color: var(--text-2);
-}
-
 .top {
   background: var(--card);
 }
@@ -1921,6 +1914,8 @@ body.has-actions .watchbar {
   bottom: calc(var(--tb) + env(safe-area-inset-bottom));
   left: 50%;
   z-index: 50;
+  /* As wide as its text up to the screen, not half the screen that left: 50% leaves it. */
+  width: max-content;
   max-width: calc(100% - 32px);
   padding: 8px 16px;
   border-radius: 10px;
