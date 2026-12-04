@@ -102,7 +102,8 @@ async function departures(url: URL, env: Env, ctx: ExecutionContext): Promise<Re
   const cands = candidates(trips, now);
   const [routes, updates, alerts] = await Promise.all([routesOf(env), tripUpdates(env, cands.map((c) => c.trip)), alertsOf(env, now)]);
   const list = merge(cands, updates ?? new Map(), routes, now);
-  const notices = relevant(alerts, new Set([id, ...trips.map((t) => t.stop)]), new Set(trips.map((t) => t.route))).slice(0, 6);
+  const served = new Set(trips.map((t) => t.route));
+  const notices = relevant(alerts, new Set([id, ...trips.map((t) => t.stop)]), served).slice(0, 6);
   const chinese = await toChinese(env, ctx, notices);
   const body = JSON.stringify({
     now,
@@ -113,6 +114,8 @@ async function departures(url: URL, env: Env, ctx: ExecutionContext): Promise<Re
       effect: n.effect,
       cause: n.cause,
       until: n.until,
+      // The lines it names that stop here, so the page can mark their departures.
+      lines: linesOf(n.lines.filter((r) => served.has(r)), routes),
       en: { title: n.header, text: n.desc },
       zh: chinese[i],
     })),

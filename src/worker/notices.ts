@@ -11,6 +11,8 @@ export interface Alert {
   until: number | null;
   stops: string[];
   routes: string[];
+  /** Every route it names, also those named together with a stop ("route 70 at this stop"), as most are. */
+  lines: string[];
 }
 
 interface Translated {
@@ -56,7 +58,9 @@ export function parseAlerts(body: unknown, now: number, ahead = 0): Alert[] {
     const last = periods.length ? Math.max(...periods.map((p) => p.end)) : Infinity;
     const stops: string[] = [];
     const routes: string[] = [];
+    const lines: string[] = [];
     for (const ie of Array.isArray(a.informed_entity) ? a.informed_entity : []) {
+      if (typeof ie?.route_id === 'string' && !ie.trip && !lines.includes(ie.route_id)) lines.push(ie.route_id);
       if (typeof ie?.stop_id === 'string') stops.push(ie.stop_id);
       else if (typeof ie?.route_id === 'string' && !ie.trip) routes.push(ie.route_id);
     }
@@ -70,6 +74,7 @@ export function parseAlerts(body: unknown, now: number, ahead = 0): Alert[] {
       until: Number.isFinite(last) ? last * 1000 : null,
       stops,
       routes,
+      lines,
     });
   }
   return out;

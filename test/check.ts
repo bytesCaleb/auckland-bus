@@ -6,6 +6,7 @@ import { POPULAR, build, nearby, normalize, pack, placeStops, search, type Place
 import placesData from '../src/client/places.json';
 import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
 import { citywide, parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
+import { byLine, following, gist, heading, lineTags, noticeKind, sign, tidyTitle } from '../src/client/board';
 import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
 import { serviceTime } from '../src/worker/time';
 import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/trips';
@@ -163,6 +164,91 @@ check('notices for the whole region: trains, ferries and "Multiple Routes", a we
   assert.deepEqual(wide.map((w) => w.alert.id), ['delays', 'ferry', 'city', 'works1']);
   assert.equal(wide.find((w) => w.alert.id === 'works1')?.count, 2);
   assert.equal(wide.find((w) => w.alert.id === 'works1')?.until, (t + 54 * H) * 1000);
+});
+
+check('notices name their lines, also the ones named together with a stop, as most are', () => {
+  const alerts = parseAlerts(
+    {
+      response: {
+        entity: [
+          {
+            id: 'detour',
+            alert: {
+              effect: 'DETOUR',
+              informed_entity: [
+                { stop_id: 's1', route_id: '145-203' },
+                { stop_id: 's2', route_id: '147-203' },
+                { stop_id: 's3', route_id: '145-203' },
+                { route_id: '70-205', trip: { trip_id: 't1' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    now,
+  );
+  assert.deepEqual(alerts[0].lines, ['145-203', '147-203']);
+  assert.deepEqual(alerts[0].routes, [], 'routes stay those named without a stop');
+});
+
+check('a stop board: one row per route and destination, the line whose next departure comes first first', () => {
+  const d = (route: string, dest: string, at: number, cancelled = false, via: string | null = null) => ({ route, dest, via, at, cancelled });
+  const lines = byLine([
+    d('70', 'Britomart', 14, true, 'Panmure'),
+    d('35', 'Manukau', 3),
+    d('70', 'Britomart', 0, false, 'Panmure'),
+    d('70', 'Britomart', 75, false, 'Panmure'),
+    d('WEST', 'Swanson via City Centre', 6),
+    d('35', 'Manukau', 21),
+  ]);
+  assert.deepEqual(lines.map((l) => l.key), ['70|Britomart', '35|Manukau', 'WEST|Swanson']);
+  assert.deepEqual(lines[0].deps.map((x) => x.at), [0, 14, 75]);
+  assert.equal(following(lines[0])?.at, 75, 'the one after next that runs, past a cancelled one');
+  assert.deepEqual([lines[2].dest, lines[2].via], ['Swanson', 'City Centre']);
+  // A cancelled next departure stays first, beside the next one that runs.
+  const cancelled = byLine([d('70', 'Britomart', 20), d('70', 'Britomart', 5, true)])[0];
+  assert.ok(cancelled.deps[0].cancelled);
+  assert.equal(following(cancelled)?.at, 20);
+  assert.equal(following(byLine([d('70', 'Britomart', 5, true)])[0]), null);
+  assert.deepEqual(sign('Newmarket via Parnell', null), { dest: 'Newmarket', via: 'Parnell' });
+  assert.deepEqual(sign('Britomart', 'Panmure'), { dest: 'Britomart', via: 'Panmure' });
+});
+
+check('where a stop goes: its most common destination, the sooner of two as common', () => {
+  const d = (dest: string, at: number, cancelled = false) => ({ route: '70', dest, via: null, at, cancelled });
+  assert.equal(heading([d('Botany', 3), d('Britomart', 5), d('Britomart', 9), d('Botany', 12, true)]), 'Britomart');
+  assert.equal(heading([d('Botany', 5), d('Manukau', 3)]), 'Manukau');
+  assert.equal(heading([d('Botany', 5, true)]), '');
+});
+
+check('notice titles: one label for each kind, a colon after it, no long dashes', () => {
+  assert.equal(tidyTitle('车站关闭——Henderson Station', 'Station closed - Henderson Station'), '车站关闭：Henderson Station');
+  assert.equal(tidyTitle('跳过的站点：多条线路——Queen Street、City Centre', 'Stops skipped: Multiple Routes - Queen Street, City Centre'), '跳过站点：多条线路 · Queen Street、City Centre');
+  assert.equal(tidyTitle('站点迁移：35、351 路 - Te Irirangi Drive, Botany', 'Stops moved: Routes 35, 351 - Te Irirangi Drive, Botany'), '站点迁移：35、351 路 · Te Irirangi Drive, Botany');
+  assert.equal(tidyTitle('改道：70 路', ''), '绕行：70 路');
+  assert.equal(tidyTitle('夜间施工：南城线', 'Night works: South City line'), '夜间施工：南城线');
+  assert.equal(tidyTitle('东西线列车延误', 'East West line delays'), '东西线列车延误');
+  // A place before the dash is kept, whatever kind the English names further on.
+  assert.equal(tidyTitle('怀特玛塔车站——列车延误', 'Waitematā Station - delays to trains'), '怀特玛塔车站：列车延误');
+  assert.equal(tidyTitle('22:00 起 Queen Street 封路', ''), '22:00 起 Queen Street 封路');
+  const wide = JSON.parse(readFileSync('test/fixtures/wide.json', 'utf8')) as { notices: Array<{ en: { title: string }; zh: { title: string } | null }> };
+  for (const n of wide.notices) if (n.zh) assert.ok(!/—| - /.test(tidyTitle(n.zh.title, n.en.title)), n.zh.title);
+});
+
+check('notice kinds for the tags on departures, and a single notice in a few words', () => {
+  const n = (title: string, effect: string, lines?: Array<{ route: string; type: number }>) => ({ effect, en: { title }, zh: null, lines });
+  assert.equal(noticeKind(n('Detour: Routes 145 and 147 - Metcalfe Road, Swanson', 'DETOUR')), '绕行');
+  assert.equal(noticeKind(n('Stop skipped: Te Onewa Northcote Point', 'MODIFIED_SERVICE')), '跳过站点');
+  assert.equal(noticeKind(n('Bus Stop Closure 7320', 'NO_SERVICE')), '站点关闭');
+  assert.equal(noticeKind(n('East West line delays', 'SIGNIFICANT_DELAYS')), '延误');
+  assert.equal(noticeKind(n('Reduced access', 'ACCESSIBILITY_ISSUE')), '无障碍设施');
+  const moved = n('Stops moved: Routes 35, 351 - Te Irirangi Drive, Botany', 'STOP_MOVED', [{ route: '35', type: 3 }, { route: '351', type: 3 }]);
+  const detour = n('Detour: Route 70 - Pakuranga Road', 'DETOUR', [{ route: '70', type: 3 }, { route: '35', type: 3 }]);
+  assert.equal(gist(moved), '35、351 路站点迁移');
+  assert.equal(gist(n('Station closed - Henderson Station', 'MODIFIED_SERVICE', [{ route: 'E-W', type: 2 }])), 'E-W 线车站关闭');
+  assert.equal(gist(n('Stop closed', 'NO_SERVICE')), '站点关闭');
+  assert.deepEqual([...lineTags([moved, detour])], [['35', '站点迁移、绕行'], ['351', '站点迁移'], ['70', '绕行']]);
 });
 
 const places = placesData as Place[];
