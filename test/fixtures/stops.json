@@ -447,6 +447,48 @@
 "vehicle_type": 4,
 "wheelchair_boarding": 0
 }
+},
+{
+"type": "stop",
+"id": "7047-f3536a2c",
+"attributes": {
+"location_type": 0,
+"stop_code": "7047",
+"stop_id": "7047-f3536a2c",
+"stop_lat": -36.84583,
+"stop_lon": 174.76621,
+"stop_name": "Queen Street/Fort Street",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "7131-2471b33d",
+"attributes": {
+"location_type": 0,
+"stop_code": "7131",
+"stop_id": "7131-2471b33d",
+"stop_lat": -36.85787,
+"stop_lon": 174.76084,
+"stop_name": "Karangahape Rd/Queen Street",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
+},
+{
+"type": "stop",
+"id": "3965-ee94a791",
+"attributes": {
+"location_type": 0,
+"stop_code": "3965",
+"stop_id": "3965-ee94a791",
+"stop_lat": -36.81633,
+"stop_lon": 174.74553,
+"stop_name": "Queen Street/Stafford Road Shops",
+"vehicle_type": 3,
+"wheelchair_boarding": 0
+}
 }
 ]
 }

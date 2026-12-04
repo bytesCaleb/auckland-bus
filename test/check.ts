@@ -11,7 +11,7 @@ import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
 import { serviceTime } from '../src/worker/time';
 import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/trips';
 import { due, eta, finished, progress, span, staleness, stripRows, type Progress, type Row, type TripData } from '../src/client/trip';
-import { boardAndDest, decodeLine, inAuckland, ordered, ridden, rides, stepsOf, type Plan } from '../src/client/plan';
+import { boardAndDest, choices, cost, decodeLine, inAuckland, oneFirst, ordered, ridden, rides, samePlan, stepsOf, type Plan } from '../src/client/plan';
 import { sky } from '../src/client/weather';
 
 let failed = 0;
@@ -282,6 +282,15 @@ check('places match whole words only', () => {
   assert.equal(named('AUT City Campus')?.gloss, '奥克兰理工大学');
 });
 
+check('皇后街 is Queen Street in the city, not the one in Northcote', () => {
+  assert.equal(search(stops, places, '皇后街').places[0]?.zh, '皇后街');
+  assert.equal(search(stops, places, '皇后大街').places[0]?.zh, '皇后街');
+  const queen = places.find((p) => p.zh === '皇后街');
+  assert.ok(queen);
+  assert.deepEqual(placeStops(stops, queen).map((s) => s.code).sort(), ['7047', '7131']);
+  assert.equal(named('Queen Street/Stafford Road Shops')?.gloss, '');
+});
+
 check('nearby shows a station once, not each platform', () => {
   const near = nearby(stops, -36.9323, 174.912, 5);
   assert.equal(near[0]?.stop.name, 'Botany Town Centre');
@@ -500,6 +509,8 @@ check('routes: AT trips and stops from Transitous, signs in sign case, walks mea
   assert.deepEqual(change.legs.map((l) => (l.kind === 'ride' ? l.route : 'walk')), ['walk', '70', 'walk', 'INN', 'walk']);
   assert.equal(rides(change)[1].color, '56AF31');
   assert.equal(rides(change)[1].from.platform, 'A');
+  // The 70 starts at Botany Town Centre (its trip starts at the time it leaves there); the INN is mid-route at Newmarket.
+  assert.deepEqual([r.first, ...rides(change).map((x) => x.first)], [true, true, false]);
 });
 
 check('routes: a ride on anything but AT drops the route, a zero walk between rides is left out', () => {
@@ -530,12 +541,29 @@ check('places by name: addresses and places in Auckland once each, with the loca
   assert.ok(inAuckland(-36.85, 174.76) && !inAuckland(-41.29, 174.78));
 });
 
-check('route tabs: soonest there, fewest changes, least walking', () => {
-  const p = (dep: number, arr: number, transfers: number, walk: number): Plan => ({ dep, arr, transfers, walk, legs: [] });
-  const list = [p(0, 60, 1, 400), p(5, 60, 0, 300), p(0, 55, 2, 900), p(10, 70, 0, 100)];
-  assert.deepEqual(ordered(list, 'best').map((x) => list.indexOf(x)), [2, 1, 0, 3]);
-  assert.deepEqual(ordered(list, 'transfers').map((x) => list.indexOf(x)), [1, 3, 0, 2]);
-  assert.deepEqual(ordered(list, 'walk').map((x) => list.indexOf(x)), [3, 1, 0, 2]);
+check('route tabs: 推荐 adds six minutes a change and a little walking; the others put their own measure first', () => {
+  const p = (dep: number, arr: number, transfers: number, walk: number): Plan => ({ dep: base + dep * MIN, arr: base + arr * MIN, transfers, walk, legs: [] });
+  // Botany to the Sky Tower: two changes to be there two minutes sooner, one change for one minute, or the 70 all the
+  // way; the same 70 ten minutes later; and two changes that save a quarter of an hour.
+  const list = [p(0, 75, 2, 570), p(0, 76, 1, 480), p(0, 77, 0, 980), p(10, 77, 0, 980), p(0, 60, 2, 400)];
+  assert.equal(cost(list[2]) - cost(list[0]), -8);
+  assert.deepEqual(ordered(list, 'best').map((x) => list.indexOf(x)), [4, 3, 2, 1, 0]);
+  assert.deepEqual(ordered(list, 'transfers').map((x) => list.indexOf(x)), [3, 2, 1, 4, 0]);
+  assert.deepEqual(ordered(list, 'walk').map((x) => list.indexOf(x)), [4, 1, 0, 3, 2]);
+});
+
+check('routes with the same rides are one choice; the tabs only matter when they put different choices first', () => {
+  const plans = parsePlans(planBody);
+  assert.ok(plans);
+  const [direct, change] = plans;
+  const shift = (p: Plan, d: number): Plan => ({ ...p, dep: p.dep + d, arr: p.arr + d });
+  const later = shift(direct, 10 * MIN);
+  const list = choices(ordered([later, change, direct], 'best'));
+  assert.deepEqual(list.map((c) => c.map((x) => x.dep)), [[direct.dep, later.dep], [change.dep]]);
+  assert.ok(oneFirst([direct, later, change]), 'the direct bus is first on every tab');
+  assert.ok(!oneFirst([direct, shift(change, -60 * MIN)]), 'a much sooner change is 推荐, the direct bus 少换乘');
+  assert.ok(samePlan(direct, later), 'the same trips, looked up again with other times');
+  assert.ok(!samePlan(direct, change));
 });
 
 check('route paths, steps to follow, and where a ride gets on and off', () => {

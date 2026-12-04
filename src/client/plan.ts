@@ -34,6 +34,8 @@ export interface RideLeg {
   dest: string;
   /** AT's trip id, for the live line page and the reminders. */
   trip: string;
+  /** Gets on where the trip starts, so the vehicle leaves there (发车) rather than arrives; unknown for routes kept from before. */
+  first?: boolean;
   from: PlanStop;
   to: PlanStop;
   dep: number;
@@ -73,12 +75,19 @@ export function ridden(p: Plan): number {
 
 export type Order = 'best' | 'transfers' | 'walk';
 
+const MINUTE = 60_000;
+
+/** 推荐's measure, in minutes: when the route arrives, six minutes more for each change, and one for every 250 metres walked. */
+export function cost(p: Plan): number {
+  return Math.round((p.arr + p.transfers * 6 * MINUTE + (p.walk / 250) * MINUTE) / MINUTE);
+}
+
 /**
- * The three tabs. Best: arriving first, then leaving last (less waiting), fewer changes, less walking. The other two put
- * their own measure first and fall back to the same order.
+ * The three tabs. 推荐: the lowest cost, so one bus beats two that arrive a few minutes sooner; then leaving last (less
+ * waiting), fewer changes, less walking. The other two put their own measure first and fall back to the same order.
  */
 export function ordered(plans: Plan[], order: Order): Plan[] {
-  const best = (a: Plan, b: Plan) => a.arr - b.arr || b.dep - a.dep || a.transfers - b.transfers || a.walk - b.walk;
+  const best = (a: Plan, b: Plan) => cost(a) - cost(b) || b.dep - a.dep || a.transfers - b.transfers || a.walk - b.walk;
   const by =
     order === 'transfers'
       ? (a: Plan, b: Plan) => a.transfers - b.transfers || best(a, b)
@@ -86,6 +95,47 @@ export function ordered(plans: Plan[], order: Order): Plan[] {
         ? (a: Plan, b: Plan) => Math.round(a.walk / 50) - Math.round(b.walk / 50) || best(a, b)
         : best;
   return plans.slice().sort(by);
+}
+
+/** The rides of a route as a key: routes with the same key take the same lines between the same stops. */
+function pattern(p: Plan): string {
+  return rides(p)
+    .map((r) => r.route + '@' + r.from.id + '>' + r.to.id)
+    .join('|');
+}
+
+/**
+ * Routes taking the same rides in the same order, as one choice each, in the order the routes came in; within a choice
+ * the routes go by when they leave, so the first is the next one to catch.
+ */
+export function choices(plans: Plan[]): Plan[][] {
+  const out: Plan[][] = [];
+  const byKey = new Map<string, Plan[]>();
+  for (const p of plans) {
+    const key = pattern(p);
+    const same = byKey.get(key);
+    if (same) same.push(p);
+    else {
+      const list = [p];
+      byKey.set(key, list);
+      out.push(list);
+    }
+  }
+  for (const list of out) list.sort((a, b) => a.dep - b.dep);
+  return out;
+}
+
+/** Every tab would put the same choice first, so there is nothing to choose between. */
+export function oneFirst(plans: Plan[]): boolean {
+  const firsts = (['best', 'transfers', 'walk'] as Order[]).map((o) => ordered(plans, o)[0]);
+  return firsts.every((p) => !p || !firsts[0] || pattern(p) === pattern(firsts[0]));
+}
+
+/** The same route: the same trips, got on and off at the same stops (its times may have been looked up again since). */
+export function samePlan(a: Plan, b: Plan): boolean {
+  const ra = rides(a);
+  const rb = rides(b);
+  return ra.length === rb.length && ra.every((r, i) => r.trip === rb[i].trip && r.from.id === rb[i].from.id && r.to.id === rb[i].to.id);
 }
 
 /** Decodes an encoded polyline into [lon, lat] pairs, the order maps take. */

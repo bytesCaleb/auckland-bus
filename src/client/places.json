@@ -245,5 +245,23 @@
    "Manukau Bus Station",
    "Manukau Train Station"
   ]
+ },
+ {
+  "zh": "皇后街",
+  "alias": [
+   "皇后大街"
+  ],
+  "en": "Queen Street",
+  "kind": "street",
+  "keywords": [
+   "Queen Street/Fort Street",
+   "Queen Street/Durham Street West",
+   "Queen Street/Myers Park",
+   "Queen Street/Karangahape Road",
+   "Victoria Street West/Queen Street",
+   "Victoria Street East/Queen Street",
+   "Mayoral Drive/Queen Street",
+   "Karangahape Rd/Queen Street"
+  ]
  }
 ]

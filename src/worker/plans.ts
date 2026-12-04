@@ -3,6 +3,7 @@
 
 import { inAuckland, type Leg, type Plan, type PlanStop } from '../client/plan';
 import { headsign } from './departures';
+import { serviceTime } from './time';
 
 /** Transitous names AT's stops and trips with this prefix. */
 const FEED = 'nz-auk-AT_';
@@ -72,6 +73,12 @@ function colorOf(raw: string | undefined): string | null {
   return /^[0-9A-F]{6}$/.test(c) && c !== '000000' && c !== 'FFFFFF' ? c : null;
 }
 
+/** MOTIS names a trip by its service day and the time it leaves its first stop: 20261203_18:40_nz-auk-AT_... */
+function tripStart(tripId: string): number | null {
+  const m = /^(\d{4})(\d{2})(\d{2})_(\d{1,2}:\d{2})_/.exec(tripId);
+  return m ? serviceTime(m[1] + '-' + m[2] + '-' + m[3], m[4] + ':00') : null;
+}
+
 function leg(l: MotisLeg): Leg | null | 'skip' {
   const from = stop(l.from, 'dep');
   const to = stop(l.to, 'arr');
@@ -92,6 +99,7 @@ function leg(l: MotisLeg): Leg | null | 'skip' {
   // Not one of AT's trips (Te Huia, an intercity coach): the live pages could not follow it.
   if (!/^[\w.-]{1,80}$/.test(trip) || !from.id || !to.id) return null;
   const stops = (l.intermediateStops ?? []).map((s) => stop(s, 'arr')).filter((s): s is PlanStop => s !== null);
+  const start = tripStart(tripId);
   return {
     kind: 'ride',
     type: typeOf(l),
@@ -99,6 +107,8 @@ function leg(l: MotisLeg): Leg | null | 'skip' {
     color: colorOf(l.routeColor),
     dest: headsign(l.headsign ?? '', ''),
     trip,
+    // Leaving the stop at the time the trip starts: this is where the route begins.
+    first: start !== null && start === ms(l.from?.scheduledDeparture ?? l.from?.departure),
     from: { ...from, at: from.at || dep },
     to: { ...to, at: to.at || arr },
     dep,
