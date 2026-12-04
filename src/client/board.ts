@@ -1,6 +1,8 @@
 // A stop's board as people read it: one row per line with its next departures, where a stop's buses mostly go, and
 // the notices' titles and kinds said the same way each time.
 
+import { list, t } from './i18n';
+
 /** What a departure needs to be put in a line. */
 export interface Dep {
   route: string;
@@ -115,7 +117,7 @@ function kindIn(en: string): string {
 
 /** What kind of notice it is in a word or two (站点迁移, 绕行, 延误), from AT's English title or else its effect. */
 export function noticeKind(n: NoticeText): string {
-  return kindIn(n.en.title) || BY_EFFECT[n.effect] || '通知';
+  return t(kindIn(n.en.title) || BY_EFFECT[n.effect] || '通知');
 }
 
 /** A Chinese title said one way: one label for each kind, a colon after it, and " · " where DeepL put dashes. */
@@ -139,7 +141,7 @@ export function lineTags(notices: NoticeText[]): Map<string, string> {
       kinds.set(l.route, list);
     }
   }
-  return new Map([...kinds].map((e): [string, string] => [e[0], e[1].slice(0, 2).join('、')]));
+  return new Map([...kinds].map((e): [string, string] => [e[0], list(e[1].slice(0, 2))]));
 }
 
 /** A notice in a few words for the line under a stop's name: "35、351 路站点迁移", or its kind alone. */
@@ -147,6 +149,6 @@ export function gist(n: NoticeText): string {
   const kind = noticeKind(n);
   const lines = n.lines ?? [];
   if (!lines.length || lines.length > 2 || lines.some((l) => l.type !== lines[0].type)) return kind;
-  const unit = lines[0].type === 2 ? ' 线' : lines[0].type === 4 ? ' 渡轮' : ' 路';
-  return lines.map((l) => l.route).join('、') + unit + kind;
+  const routes = list(lines.map((l) => l.route));
+  return t(lines[0].type === 2 ? '{lines} 线{kind}' : lines[0].type === 4 ? '{lines} 渡轮{kind}' : '{lines} 路{kind}', { lines: routes, kind });
 }

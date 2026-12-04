@@ -216,17 +216,18 @@ async function plan(url: URL, ctx: ExecutionContext): Promise<Response> {
   return json(text);
 }
 
-/** Addresses and places in the Auckland region found by name, in Chinese where OpenStreetMap has it; kept a day. */
+/** Addresses and places in the Auckland region found by name, in the page's language where OpenStreetMap has it; kept a day. */
 async function places(url: URL, ctx: ExecutionContext): Promise<Response> {
   const q = (url.searchParams.get('q') ?? '').trim().replace(/\s+/g, ' ');
   if (!q || q.length > 60) return json({ error: 'bad request' }, 400);
   const near = point(url.searchParams.get('near'));
   const bias = near ? near[0].toFixed(2) + ',' + near[1].toFixed(2) : '-36.85,174.76';
-  const key = new Request(url.origin + '/api/places?q=' + encodeURIComponent(q.toLowerCase()) + '&near=' + bias);
+  const language = url.searchParams.get('lang') === 'en' ? 'en' : 'zh';
+  const key = new Request(url.origin + '/api/places?q=' + encodeURIComponent(q.toLowerCase()) + '&near=' + bias + '&lang=' + language);
   const hit = await caches.default.match(key);
   if (hit) return json(await hit.text());
   const box = '&min=' + AUCKLAND.south + ',' + AUCKLAND.east + '&max=' + AUCKLAND.north + ',' + AUCKLAND.west;
-  const found = parsePlaces(await transitous('/v1/geocode?text=' + encodeURIComponent(q) + '&language=zh&type=ADDRESS,PLACE&numResults=10&place=' + bias + box));
+  const found = parsePlaces(await transitous('/v1/geocode?text=' + encodeURIComponent(q) + '&language=' + language + '&type=ADDRESS,PLACE&numResults=10&place=' + bias + box));
   const text = JSON.stringify({ places: found });
   ctx.waitUntil(caches.default.put(key, json(text, 200, { 'cache-control': 'public, max-age=86400' })));
   return json(text);

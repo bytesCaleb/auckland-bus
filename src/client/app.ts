@@ -5,6 +5,7 @@ import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, 
 import { IMPLIED, due, eta, finished, progress, staleness, stripRows, type AlertKey, type Progress, type Row, type TripData, type WatchState } from './trip';
 import { sky } from './weather';
 import { byLine, following, gist, heading, lineTags, noticeKind, tidyTitle, type Line } from './board';
+import { langChoice, list, locale, lookChoice, saveLang, saveLook, showChinese, t as tr, tx, type LangChoice, type Look } from './i18n';
 
 interface Departure {
   route: string;
@@ -185,7 +186,7 @@ interface Journey {
 }
 
 const places = placesData as Place[];
-const APP = '奥克兰公交到站';
+const APP = tr('奥克兰公交到站');
 const STOPS_KEY = 'akl-bus-stops-v1';
 const GEO_KEY = 'akl-bus-geo';
 const LAST_KEY = 'akl-bus-last';
@@ -341,14 +342,14 @@ function icon(name: string, cls = ''): string {
 
 function makeFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   try {
-    return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Pacific/Auckland', ...options });
+    return new Intl.DateTimeFormat(locale(), { timeZone: 'Pacific/Auckland', ...options });
   } catch {
-    return new Intl.DateTimeFormat('zh-CN', options);
+    return new Intl.DateTimeFormat(locale(), options);
   }
 }
 
 const clockFormat = makeFormat({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const dayFormat = makeFormat({ month: 'numeric', day: 'numeric' });
+const dayFormat = makeFormat(showChinese() ? { month: 'numeric', day: 'numeric' } : { month: 'short', day: 'numeric' });
 const weekFormat = makeFormat({ weekday: 'short' });
 const clock = (ms: number) => clockFormat.format(ms);
 
@@ -356,11 +357,12 @@ function day(ms: number): string {
   const parts = dayFormat.formatToParts(ms);
   const m = parts.find((p) => p.type === 'month')?.value;
   const d = parts.find((p) => p.type === 'day')?.value;
-  return m && d ? m + '月' + d + '日' : dayFormat.format(ms);
+  if (!showChinese()) return dayFormat.format(ms);
+  return m && d ? m + '月' + d + '日' : dayFormat.format(ms); // zh only
 }
 
 function distance(m: number): string {
-  return m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
+  return m < 1000 ? tr('{n} 米', { n: Math.max(10, Math.round(m / 10) * 10) }) : tr('{n} 公里', { n: (m / 1000).toFixed(1) });
 }
 
 /** Stops and routes share GTFS's numbers: 2 rail, 4 ferry, everything else a bus. */
@@ -369,7 +371,7 @@ function modeIcon(mode: number): string {
 }
 
 function lineName(route: string, type: number): string {
-  return type === 2 ? route + ' 线' : type === 4 ? route + ' 渡轮' : route + ' 路';
+  return tr(type === 2 ? '{r} 线' : type === 4 ? '{r} 渡轮' : '{r} 路', { r: route });
 }
 
 function inkFor(hex: string): string {
@@ -556,7 +558,8 @@ function remember(code: string): void {
 // ---- stop list
 
 function use(packed: Packed[]): void {
-  stops = build(packed, places);
+  // The Chinese names of stops come from the places; a page in English goes without them.
+  stops = build(packed, showChinese() ? places : []);
   byCode = new Map(stops.map((s) => [s.code, s]));
   byId = new Map(stops.map((s) => [s.id, s]));
 }
@@ -625,7 +628,7 @@ function afterStops(): void {
 function stopInfo(id: string): { name: string; gloss: string; code: string; platform: string } {
   const s = byId.get(id);
   const fallback = id.split('-')[0];
-  if (!s) return { name: '站号 ' + fallback, gloss: '', code: fallback, platform: '' };
+  if (!s) return { name: tr('站号 {code}', { code: fallback }), gloss: '', code: fallback, platform: '' };
   const top = s.parent >= 0 ? stops[s.parent] : s;
   return { name: top.name, gloss: s.gloss || top.gloss, code: s.code, platform: s.parent >= 0 ? s.platform : '' };
 }
@@ -664,7 +667,7 @@ async function loadBoard(b: Board, manual: boolean): Promise<void> {
     b.missing = false;
   } catch {
     b.failed = true;
-    if (manual) toast('网络不稳定，请稍后再试');
+    if (manual) toast(tr('网络不稳定，请稍后再试'));
   } finally {
     b.loading = false;
   }
@@ -676,24 +679,24 @@ function upcoming(b: Board, now: number): Departure[] {
 
 function statusOf(d: Departure): string {
   if (d.cancelled) return '';
-  if (!d.live) return d.first ? '在这里发车' : '按时刻表';
+  if (!d.live) return tr(d.first ? '在这里发车' : '按时刻表');
   const diff = Math.round((d.at - d.sched) / MINUTE);
-  if (diff >= 2) return '<span class="st-late">晚 ' + diff + ' 分钟</span>';
-  if (diff <= -2) return '<span class="st-late">早 ' + -diff + ' 分钟</span>';
-  return '<span class="st-ok">准点</span>';
+  if (diff >= 2) return '<span class="st-late">' + tr('晚 {n} 分钟', { n: diff }) + '</span>';
+  if (diff <= -2) return '<span class="st-late">' + tr('早 {n} 分钟', { n: -diff }) + '</span>';
+  return '<span class="st-ok">' + tr('准点') + '</span>';
 }
 
 function platformOf(stopId: string, viewed: string): string {
   if (stopId === viewed) return '';
   const s = byId.get(stopId);
-  return s && s.parent >= 0 && s.platform ? esc(s.platform) + ' 站台' : '';
+  return s && s.parent >= 0 && s.platform ? tr('{p} 站台', { p: esc(s.platform) }) : '';
 }
 
 /** How soon a departure comes: 即将到站, minutes within the hour, else its time. */
 function etaHtml(d: Departure, now: number, pulse: boolean): string {
   const mins = Math.round((d.at - now) / MINUTE);
-  if (mins <= 0) return '<span class="eta soon">' + (d.first ? '即将发车' : '即将到站') + '</span>';
-  if (mins < 60) return '<span class="eta">' + (d.live ? '<i class="live' + (pulse ? ' ping' : '') + '"></i>' : '') + '<b>' + mins + '</b>分钟</span>';
+  if (mins <= 0) return '<span class="eta soon">' + tr(d.first ? '即将发车' : '即将到站') + '</span>';
+  if (mins < 60) return '<span class="eta">' + (d.live ? '<i class="live' + (pulse ? ' ping' : '') + '"></i>' : '') + '<b>' + mins + '</b>' + tr('分钟') + '</span>';
   return '<span class="eta"><b>' + clock(d.at) + '</b></span>';
 }
 
@@ -711,18 +714,18 @@ function lineRow(line: Line<Departure>, now: number, viewed: string, tag: string
   bits.push(first.cancelled ? clock(first.sched) : statusOf(first));
   const pf = platformOf(first.stop, viewed);
   if (pf) bits.push(pf);
-  if (line.via) bits.push('经 ' + esc(line.via));
+  if (line.via) bits.push(tr('经 {via}', { via: esc(line.via) }));
   const after = first.cancelled ? next : line.deps[1];
   let then = '';
-  if (after?.cancelled) then = '<span class="eta-next off">下一班已取消</span>';
+  if (after?.cancelled) then = '<span class="eta-next off">' + tr('下一班已取消') + '</span>';
   else if (after) {
     const mins = Math.round((after.at - now) / MINUTE);
-    then = '<span class="eta-next">下一班 ' + (mins <= 0 ? (after.first ? '即将发车' : '即将到站') : mins < 60 ? mins + ' 分钟' : clock(after.at)) + '</span>';
+    then = '<span class="eta-next">' + tr('下一班 {x}', { x: mins <= 0 ? tr(after.first ? '即将发车' : '即将到站') : mins < 60 ? tr('{n} 分钟', { n: mins }) : clock(after.at) }) + '</span>';
   }
   const inner =
     chip(first.route, first.color) +
-    '<span class="dest"><span class="to">往 ' + esc(line.dest) + '</span><span class="note">' + bits.map((b) => '<span class="bit">' + b + '</span>').join('') + '</span></span>' +
-    '<span class="etas">' + (first.cancelled ? '<span class="eta off">已取消</span>' : etaHtml(first, now, pulse)) + then + '</span>';
+    '<span class="dest"><span class="to">' + tr('往 {dest}', { dest: esc(line.dest) }) + '</span><span class="note">' + bits.map((b) => '<span class="bit">' + b + '</span>').join('') + '</span></span>' +
+    '<span class="etas">' + (first.cancelled ? '<span class="eta off">' + tr('已取消') + '</span>' : etaHtml(first, now, pulse)) + then + '</span>';
   const cls = 'dep' + (open ? '' : ' cancelled');
   if (!open || !open.trip || typeof open.seq !== 'number') return '<div class="' + cls + '">' + inner + '</div>';
   return '<a class="' + cls + '" href="/t/' + esc(open.trip) + '/' + open.seq + '">' + inner + '</a>';
@@ -823,8 +826,10 @@ function every(ms: number, fn: () => void): void {
 
 function theme(kind: 'band' | 'plain'): void {
   const pair = THEMES[kind];
-  document.getElementById('tc-light')?.setAttribute('content', pair[0]);
-  document.getElementById('tc-dark')?.setAttribute('content', pair[1]);
+  // A look chosen in 我的 holds whatever the phone's own is.
+  const look = lookChoice();
+  document.getElementById('tc-light')?.setAttribute('content', look === 'dark' ? pair[1] : pair[0]);
+  document.getElementById('tc-dark')?.setAttribute('content', look === 'light' ? pair[0] : pair[1]);
 }
 
 function render(next: View): void {
@@ -861,34 +866,34 @@ function render(next: View): void {
 
 function header(title: string, right = ''): string {
   return (
-    '<header class="nav"><div class="nav-in"><button type="button" class="nav-btn" data-back aria-label="返回">' + icon('chevron-left', 'n') + '</button>' +
+    '<header class="nav"><div class="nav-in"><button type="button" class="nav-btn" data-back aria-label="' + tr('返回') + '">' + icon('chevron-left', 'n') + '</button>' +
     '<h1 class="ttl">' + title + '</h1>' + right + '</div></header>'
   );
 }
 
-const REFRESH = '<button type="button" class="nav-btn act" id="refresh" aria-label="刷新">' + icon('rotate-cw') + '</button>';
+const REFRESH = '<button type="button" class="nav-btn act" id="refresh" aria-label="' + tr('刷新') + '">' + icon('rotate-cw') + '</button>';
 
 // ---- rows
 
 function kindOf(s: Stop): string {
-  return s.mode === 2 ? '火车站' : s.mode === 4 ? '码头' : '公交站';
+  return tr(s.mode === 2 ? '火车站' : s.mode === 4 ? '码头' : '公交站');
 }
 
 /** A station's platforms ("A、B 站台"), or how many it has when they have no letters. */
 function platformsOf(s: Stop): string {
   const codes = s.kids.map((k) => stops[k].platform).filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  if (codes.length > 1) return codes.join('、') + ' 站台';
-  return s.kids.length > 1 ? s.kids.length + ' 个站台' : '';
+  if (codes.length > 1) return tr('{list} 站台', { list: list(codes) });
+  return s.kids.length > 1 ? tr('{n} 个站台', { n: s.kids.length }) : '';
 }
 
 /** The grey line under a stop's name: its Chinese place name if known, then its number or its platforms. */
 function stopMeta(s: Stop, place = ''): string {
   const bits: string[] = [];
   if (s.gloss && s.gloss !== place) bits.push(s.gloss);
-  if (s.station && s.kids.length === 1) bits.push('站号 ' + stops[s.kids[0]].code);
+  if (s.station && s.kids.length === 1) bits.push(tr('站号 {code}', { code: stops[s.kids[0]].code }));
   else if (s.station) bits.push(platformsOf(s) || kindOf(s));
-  else bits.push('站号 ' + s.code);
-  if (s.parent >= 0 && s.platform) bits.push(s.platform + ' 站台');
+  else bits.push(tr('站号 {code}', { code: s.code }));
+  if (s.parent >= 0 && s.platform) bits.push(tr('{p} 站台', { p: s.platform }));
   return bits.join(' · ');
 }
 
@@ -923,7 +928,7 @@ function fillDirection(code: string): void {
   const to = headingOf(code);
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-dir]'))) {
     if (el.dataset.dir !== code) continue;
-    const text = (el.dataset.base ?? '') + (to ? ' · 往 ' + to + ' 方向' : '');
+    const text = (el.dataset.base ?? '') + (to ? ' · ' + tr('往 {to} 方向', { to }) : '');
     if (el.textContent !== text) el.textContent = text;
   }
 }
@@ -952,7 +957,7 @@ function placeRow(p: Place): string {
   const count = ready ? placeStops(stops, p).length : 0;
   return (
     '<a class="row" href="' + urlOf({ v: 'place', zh: p.zh }) + '"><span class="lead">' + icon(KIND_ICON[p.kind] ?? 'map-pin') + '</span>' +
-    '<span class="t"><span class="nm">' + esc(p.zh) + '</span><span class="meta">' + esc(p.en) + (count ? ' · ' + count + ' 站' : '') + '</span></span>' +
+    '<span class="t"><span class="nm">' + esc(placeName(p)) + '</span><span class="meta">' + esc([placeSub(p), count ? tr('{n} 站', { n: count }) : ''].filter(Boolean).join(' · ')) + '</span></span>' +
     icon('chevron-right', 'chev') + '</a>'
   );
 }
@@ -961,23 +966,35 @@ function untilText(ms: number): string {
   return ms - Date.now() < 18 * 3_600_000 ? clock(ms) : day(ms);
 }
 
-/** When something starts: 今天 22:20, 明天 22:20, or 12月6日 周日 22:20. */
+/** When something starts: 今天 22:20, 明天 22:20, or 12月6日 周日 22:20 (in English Sun 6 Dec). */
 function startText(ms: number): string {
   const d = day(ms);
-  const label = d === day(Date.now()) ? '今天' : d === day(Date.now() + DAY) ? '明天' : d + ' ' + weekFormat.format(ms);
-  return label + ' ' + clock(ms) + ' 起';
+  const week = weekFormat.format(ms);
+  const label = d === day(Date.now()) ? tr('今天') : d === day(Date.now() + DAY) ? tr('明天') : showChinese() ? d + ' ' + week : week + ' ' + d;
+  return tr('{when} 起', { when: label + ' ' + clock(ms) });
+}
+
+/** A place by the name the page's language uses, and the other name under it (none in English). */
+function placeName(p: Place): string {
+  return showChinese() ? p.zh : p.en;
+}
+
+function placeSub(p: Place): string {
+  return showChinese() ? p.en : '';
 }
 
 function noticeRow(n: Notice, where: string[] = []): string {
-  const title = n.zh?.title ? tidyTitle(n.zh.title, n.en.title) : n.en.title;
-  const text = n.zh?.text || n.en.text;
+  // In English the notice is AT's own; in Chinese its translation, with the English a tap away.
+  const zh = showChinese() ? n.zh : undefined;
+  const title = zh?.title ? tidyTitle(zh.title, n.en.title) : n.en.title;
+  const text = zh?.text || n.en.text;
   // Something not started yet says when it starts; something in effect, until when.
-  const when = n.from && n.from > Date.now() ? startText(n.from) : n.until ? '至 ' + untilText(n.until) : '';
+  const when = n.from && n.from > Date.now() ? startText(n.from) : n.until ? tr('至 {x}', { x: untilText(n.until) }) : '';
   // The translated title already says what happened; the kind is for notices still in English.
-  const tags = [where.join('、'), n.zh ? '' : noticeKind(n), CAUSE[n.cause], when, n.count && n.count > 1 ? '共 ' + n.count + ' 次' : ''].filter(Boolean).join(' · ');
+  const tags = [list(where), zh || !showChinese() ? '' : noticeKind(n), CAUSE[n.cause] ? tr(CAUSE[n.cause]) : '', when, n.count && n.count > 1 ? tr('共 {n} 次', { n: n.count }) : ''].filter(Boolean).join(' · ');
   const lines = (n.lines ?? []).map((l) => chip(l.route, l.color)).join('');
-  const original = n.zh
-    ? '<button type="button" class="link" data-original>英文原文</button><div class="original" hidden><p>' + esc(n.en.title) + '</p>' +
+  const original = zh
+    ? '<button type="button" class="link" data-original>' + tr('英文原文') + '</button><div class="original" hidden><p>' + esc(n.en.title) + '</p>' +
       (n.en.text ? '<p>' + esc(n.en.text) + '</p>' : '') + '</div>'
     : '';
   return (
@@ -997,11 +1014,11 @@ function renderHome(): void {
   root.innerHTML =
     '<header class="band" id="band"><div class="band-in"><div class="wx" id="wx"></div>' +
     '<label class="search">' + icon('search') +
-    '<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜站名、地名或站号" aria-label="搜站名、地名或站号">' +
-    '<button type="button" class="clear" id="clear" aria-label="清除" hidden>' + icon('x') + '</button></label>' +
-    '<a class="band-btn" href="/n">' + icon('megaphone', 'n') + '<span>公告</span><i class="dot" id="ndot" hidden></i></a>' +
-    '<button type="button" class="cancel" id="cancel">取消</button></div></header>' +
-    '<div class="page"><div id="lists"><nav class="seg" role="tablist">' + segButton('near', '附近站点') + segButton('recent', '最近看过') + '</nav>' +
+    '<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + tr('搜站名、地名或站号') + '" aria-label="' + tr('搜站名、地名或站号') + '">' +
+    '<button type="button" class="clear" id="clear" aria-label="' + tr('清除') + '" hidden>' + icon('x') + '</button></label>' +
+    '<a class="band-btn" href="/n">' + icon('megaphone', 'n') + '<span>' + tr('公告') + '</span><i class="dot" id="ndot" hidden></i></a>' +
+    '<button type="button" class="cancel" id="cancel">' + tr('取消') + '</button></div></header>' +
+    '<div class="page"><div id="lists"><nav class="seg" role="tablist">' + segButton('near', tr('附近站点')) + segButton('recent', tr('最近看过')) + '</nav>' +
     '<section id="near"' + (seg === 'near' ? '' : ' hidden') + '><div id="near-head"></div><div id="near-body"></div></section><section id="recent"' +
     (seg === 'recent' ? '' : ' hidden') + '></section></div>' +
     '<section id="results" hidden></section></div>';
@@ -1093,7 +1110,7 @@ function paintResults(): void {
   const spot = here;
   const twin = twins(found.stops);
   const rows = [...found.places.map(placeRow), ...found.stops.map((s) => stopRow(s, spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined, '', twin.has(s.code)))];
-  box.innerHTML = '<div class="card">' + (rows.join('') || '<p class="empty">没有找到“' + esc(q) + '”</p>') + '</div>';
+  box.innerHTML = '<div class="card">' + (rows.join('') || '<p class="empty">' + tr('没有找到“{q}”', { q: esc(q) }) + '</p>') + '</div>';
   // Looked up once typing pauses, so a word half typed does not fetch the departures of stops nobody wants.
   const missing = knownDirections(box);
   if (missing.length) lookTimer = window.setTimeout(() => lookDirections(missing), 600);
@@ -1102,7 +1119,7 @@ function paintResults(): void {
 function locateRow(text: string): string {
   return (
     '<div class="card"><button type="button" class="row action" data-locate' + (locating ? ' disabled' : '') + '><span class="lead">' + icon('locate-fixed') + '</span>' +
-    '<span class="t"><span class="nm">' + (locating ? '正在定位…' : text) + '</span></span></button></div>'
+    '<span class="t"><span class="nm">' + (locating ? tr('正在定位…') : text) + '</span></span></button></div>'
   );
 }
 
@@ -1135,10 +1152,10 @@ function baseCodes(b: Basis): string[] {
  */
 function nearHead(b: Basis): string {
   if (!b) return '';
-  const label = b.kind === 'here' ? '我的位置' : b.kind === 'last' ? '上次的位置 · ' + ago(b.at) : '最近看过';
+  const label = b.kind === 'here' ? tr('我的位置') : b.kind === 'last' ? tr('上次的位置') + ' · ' + ago(b.at) : tr('最近看过');
   return (
     '<div class="gt gt-row"><span>' + label + '</span>' +
-    '<button type="button" class="gt-act" data-locate' + (locating ? ' disabled' : '') + '>' + icon('locate-fixed') + '<span>' + (locating ? '正在定位…' : '定位') + '</span></button></div>'
+    '<button type="button" class="gt-act" data-locate' + (locating ? ' disabled' : '') + '>' + icon('locate-fixed') + '<span>' + (locating ? tr('正在定位…') : tr('定位')) + '</span></button></div>'
   );
 }
 
@@ -1175,7 +1192,7 @@ function paintNear(): void {
   let twin = new Set<string>();
   if (!b) {
     const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
-    html = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
+    html = locateRow(tr('显示附近的站')) + '<div class="gt">' + tr('热门地点') + '</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
   } else if (!ready) {
     html = (b.kind === 'recent' ? b.codes : ['', '', '']).map((code) => skeletonCard(code)).join('');
   } else {
@@ -1199,11 +1216,11 @@ function paintNear(): void {
         if (view.v === 'home' && nearWait) paintNear();
       }, 3050 - (Date.now() - nearWait));
     } else if (empty) {
-      html = '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
+      html = '<div class="card"><p class="empty">' + tr('1.5 公里内没有站') + '</p></div>';
     } else {
       html =
         top.map((x) => stopCard(x.s, x.dist)).join('') +
-        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist, '', twin.has(x.stop.code))).join('') + '</div>' : '');
+        (rest.length ? '<div class="gt">' + tr('更多附近站点') + '</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist, '', twin.has(x.stop.code))).join('') + '</div>' : '');
     }
   }
   homeCodes = top.map((x) => x.s.code);
@@ -1239,13 +1256,13 @@ function cardRows(code: string): Array<[string, string]> {
   const b = boards.get(code);
   if (!b || (!b.data && !b.failed)) return skeletonFor(code);
   const data = b.data;
-  if (!data) return [['err', '<p class="empty small">' + (b.missing ? '找不到这个站' : '暂时取不到数据') + '</p>']];
+  if (!data) return [['err', '<p class="empty small">' + tr(b.missing ? '找不到这个站' : '暂时取不到数据') + '</p>']];
   const now = Date.now() + b.skew;
   const lines = byLine(upcoming(b, now));
   rememberLines(code, lines.length);
-  if (!lines.length) return [['none', '<p class="empty small">接下来两小时没有车</p>']];
+  if (!lines.length) return [['none', '<p class="empty small">' + tr('接下来两小时没有车') + '</p>']];
   const rows = lineRows(lines.slice(0, 4), data, now);
-  if (lines.length > 4) rows.push(['more', '<a class="more" href="/s/' + esc(code) + '"><span>全部 ' + lines.length + ' 条线路</span>' + icon('chevron-right', 'chev') + '</a>']);
+  if (lines.length > 4) rows.push(['more', '<a class="more" href="/s/' + esc(code) + '"><span>' + tr('全部 {n} 条线路', { n: lines.length }) + '</span>' + icon('chevron-right', 'chev') + '</a>']);
   return rows;
 }
 
@@ -1312,7 +1329,7 @@ function paintRecent(): void {
     } else {
       html = list.length
         ? list.slice(0, 3).map((s) => stopCard(s, dist(s))).join('') + (rest.length ? '<div class="card">' + rest.map((s) => stopRow(s, dist(s))).join('') + '</div>' : '')
-        : '<div class="card"><p class="empty">还没有看过的站</p></div>';
+        : '<div class="card"><p class="empty">' + tr('还没有看过的站') + '</p></div>';
     }
   }
   if (setHtml(box, html)) fadeIn(box, 'r');
@@ -1344,13 +1361,13 @@ function paintWeather(): void {
   const box = document.getElementById('wx');
   if (!box) return;
   if (!weather) {
-    box.innerHTML = '<span class="wx-t">' + icon('cloud') + '--°</span><small>天气</small>';
+    box.innerHTML = '<span class="wx-t">' + icon('cloud') + '--°</span><small>' + tr('天气') + '</small>';
     return;
   }
   const s = sky(weather.code, weather.day);
   const temp = Math.round(weather.temp);
-  box.innerHTML = '<span class="wx-t">' + icon(s.icon) + temp + '°</span><small>' + (s.text || '天气') + '</small>';
-  box.setAttribute('aria-label', '现在 ' + temp + ' 度' + (s.text ? '，' + s.text : ''));
+  box.innerHTML = '<span class="wx-t">' + icon(s.icon) + temp + '°</span><small>' + (s.text || tr('天气')) + '</small>';
+  box.setAttribute('aria-label', s.text ? tr('现在 {temp} 度，{sky}', { temp, sky: s.text }) : tr('现在 {temp} 度', { temp }));
 }
 
 /** Open-Meteo straight from the phone, for a spot rounded to about a kilometre; kept for 15 minutes. */
@@ -1412,8 +1429,8 @@ function setHere(lat: number, lon: number): void {
 /** 今天 18:05, 昨天 18:05, or the date for anything older. */
 function ago(ms: number): string {
   const now = Date.now();
-  if (day(ms) === day(now)) return '今天 ' + clock(ms);
-  if (day(ms) === day(now - DAY)) return '昨天 ' + clock(ms);
+  if (day(ms) === day(now)) return tr('今天 {time}', { time: clock(ms) });
+  if (day(ms) === day(now - DAY)) return tr('昨天 {time}', { time: clock(ms) });
   return day(ms);
 }
 
@@ -1424,14 +1441,14 @@ function lastStart(): { spot: Spot; meta: string } | null {
   const near = ready ? nearby(stops, last.lat, last.lon, 1, 400)[0]?.stop.name : undefined;
   const when = ago(last.at);
   return {
-    spot: { name: near ? near + ' 附近' : '上次的位置', sub: near ? '上次的位置 · ' + when : when, lat: last.lat, lon: last.lon },
-    meta: near ? near + ' 附近 · ' + when : when,
+    spot: { name: near ? tr('{near} 附近', { near }) : tr('上次的位置'), sub: near ? tr('上次的位置') + ' · ' + when : when, lat: last.lat, lon: last.lon },
+    meta: near ? tr('{near} 附近', { near }) + ' · ' + when : when,
   };
 }
 
 function locate(auto: boolean): void {
   if (!('geolocation' in navigator)) {
-    if (!auto) toast('这个浏览器不能定位，可以直接搜索');
+    if (!auto) toast(tr('这个浏览器不能定位，可以直接搜索'));
     return;
   }
   locating = true;
@@ -1461,7 +1478,7 @@ function locate(auto: boolean): void {
       if (view.v === 'place') paintPlace(view.zh);
       if (view.v === 'plans') paintPlans();
       else if (view.v === 'plan') afterPlans(view);
-      if (!auto) toast(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索');
+      if (!auto) toast(tr(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索'));
     },
     { enableHighAccuracy: true, timeout: 12_000, maximumAge: MINUTE },
   );
@@ -1470,8 +1487,8 @@ function locate(auto: boolean): void {
 // ---- notices near here
 
 function renderNotices(): void {
-  document.title = '公告 · ' + APP;
-  root.innerHTML = header('公告') + '<div class="page"><div id="n-head"></div><div id="n-body"></div><div id="n-wide"></div></div>';
+  document.title = tr('公告') + ' · ' + APP;
+  root.innerHTML = header(tr('公告')) + '<div class="page"><div id="n-head"></div><div id="n-body"></div><div id="n-wide"></div></div>';
   homeCodes = baseCodes(basis());
   paintNoticeList();
   if (!here && !locating && read(GEO_KEY) === '1') locate(true);
@@ -1493,7 +1510,7 @@ function paintNoticeList(): void {
   setHtml(document.getElementById('n-head'), nearHead(base));
   let settled = true;
   let near: string[] = [];
-  if (!base) setHtml(body, locateRow('显示附近站点的通知'));
+  if (!base) setHtml(body, locateRow(tr('显示附近站点的通知')));
   else {
     const list = nearbyNotices();
     settled = ready && !homeCodes.some((c) => {
@@ -1501,7 +1518,7 @@ function paintNoticeList(): void {
       return !b || (!b.data && !b.failed);
     });
     near = list.map((x) => x.n.id);
-    const none = base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知';
+    const none = tr(base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知');
     setHtml(body, '<div class="card">' + (list.length ? list.map((x) => noticeRow(x.n, x.where)).join('') : settled ? '<p class="empty">' + none + '</p>' : skeletonRows(3)) + '</div>');
   }
   // What is happening across the region comes under the notices near here once those are all in, so it never
@@ -1511,8 +1528,8 @@ function paintNoticeList(): void {
   const list = wide.list?.filter((n) => !near.includes(n.id));
   const first = !region.dataset.html;
   const html =
-    '<div class="gt">全奥克兰</div><div class="card">' +
-    (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">近期没有火车和渡轮的停运或调整</p>' : wide.failed ? '<p class="empty">通知暂时取不到</p>' : skeletonRows(3)) +
+    '<div class="gt">' + tr('全奥克兰') + '</div><div class="card">' +
+    (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">' + tr('近期没有火车和渡轮的停运或调整') + '</p>' : wide.failed ? '<p class="empty">' + tr('通知暂时取不到') + '</p>' : skeletonRows(3)) +
     '</div>';
   if (setHtml(region, html) && first && base) region.classList.add('appear');
 }
@@ -1542,8 +1559,10 @@ async function loadWide(): Promise<void> {
 // ---- a place
 
 function renderPlace(zh: string): void {
-  document.title = zh + ' · ' + APP;
-  root.innerHTML = header(esc(zh)) + '<section class="top"><div class="top-in"><p class="sub" id="sub"></p></div></section><div class="page"><section class="card" id="list"></section></div>';
+  const p = places.find((x) => x.zh === zh);
+  const name = p ? placeName(p) : zh;
+  document.title = name + ' · ' + APP;
+  root.innerHTML = header(esc(name)) + '<section class="top"><div class="top-in"><p class="sub" id="sub"></p></div></section><div class="page"><section class="card" id="list"></section></div>';
   // A phone that shares where it is gets the stops by distance however it came here. The list waits a moment for
   // the position, so it is drawn once in that order instead of reordering under the finger.
   placeWait = 0;
@@ -1565,11 +1584,11 @@ function paintPlace(zh: string): void {
   const sub = document.getElementById('sub');
   if (!box || !sub) return;
   if (!p) {
-    box.innerHTML = '<p class="empty">没有找到这个地名</p>';
+    box.innerHTML = '<p class="empty">' + tr('没有找到这个地名') + '</p>';
     return;
   }
   if (!ready || (locating && Date.now() < placeWait)) {
-    sub.textContent = p.en;
+    sub.textContent = placeSub(p);
     if (!box.querySelector('[data-k]')) box.innerHTML = skeletonRows(6);
     return;
   }
@@ -1577,8 +1596,8 @@ function paintPlace(zh: string): void {
   const list = placeStops(stops, p).map((s) => ({ s, d: spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined }));
   if (spot) list.sort((a, b) => (a.d ?? 0) - (b.d ?? 0));
   const twin = twins(list.map((x) => x.s));
-  sub.textContent = p.en + ' · ' + list.length + ' 站';
-  patchRows(box, list.length ? list.map((x): [string, string] => [x.s.code, stopRow(x.s, x.d, p.zh, twin.has(x.s.code))]) : [['none', '<p class="empty">没有找到站</p>']]);
+  sub.textContent = [placeSub(p), tr('{n} 站', { n: list.length })].filter(Boolean).join(' · ');
+  patchRows(box, list.length ? list.map((x): [string, string] => [x.s.code, stopRow(x.s, x.d, p.zh, twin.has(x.s.code))]) : [['none', '<p class="empty">' + tr('没有找到站') + '</p>']]);
   lookDirections(knownDirections(box));
 }
 
@@ -1621,7 +1640,7 @@ function paintStopHead(): void {
   const code = stopCode;
   if (!code) return;
   const s = byCode.get(code);
-  const title = s ? s.name : '站号 ' + code;
+  const title = s ? s.name : tr('站号 {code}', { code });
   document.title = title + ' · ' + APP;
   setText('ttl-text', title);
   const sub = document.getElementById('sub');
@@ -1649,7 +1668,7 @@ function paintStop(): void {
   if (!data) {
     if (!b.failed) return;
     setLabel('dep-n', '');
-    patchRows(box, [[b.missing ? 'missing' : 'err', '<p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p>']]);
+    patchRows(box, [[b.missing ? 'missing' : 'err', '<p class="empty">' + (b.missing ? tr('找不到这个站') : tr('暂时取不到数据') + '<br><button type="button" class="link" data-retry>' + tr('重试') + '</button>') + '</p>']]);
     return;
   }
   // A station's departures name their platforms, which come with the stop list. On a first visit the list can come
@@ -1665,7 +1684,7 @@ function paintStop(): void {
   const link = document.getElementById('nlink');
   if (link) {
     link.hidden = !data.notices.length;
-    setHtml(link, icon('triangle-alert') + '<span>' + esc(data.notices.length === 1 ? gist(data.notices[0]) : data.notices.length + ' 条通知') + '</span>');
+    setHtml(link, icon('triangle-alert') + '<span>' + esc(data.notices.length === 1 ? gist(data.notices[0]) : tr('{n} 条通知', { n: data.notices.length })) + '</span>');
   }
   const notices = document.getElementById('notices') as HTMLElement;
   const key = data.notices.map((n) => n.id + (n.zh ? '+' : '-')).join(',');
@@ -1678,9 +1697,9 @@ function paintStop(): void {
   const now = Date.now() + b.skew;
   const lines = byLine(upcoming(b, now));
   rememberLines(stopCode, lines.length);
-  setLabel('dep-n', lines.length ? lines.length + ' 条线路' : '');
-  setText('dep-upd', clock(data.now) + ' 更新');
-  patchRows(box, lines.length ? lineRows(lines, data, now) : [['none', '<p class="empty">接下来两小时没有车</p>']]);
+  setLabel('dep-n', lines.length ? tr('{n} 条线路', { n: lines.length }) : '');
+  setText('dep-upd', tr('{time} 更新', { time: clock(data.now) }));
+  patchRows(box, lines.length ? lineRows(lines, data, now) : [['none', '<p class="empty">' + tr('接下来两小时没有车') + '</p>']]);
 }
 
 // ---- a trip: waiting for it at a stop, or riding it to a stop
@@ -1697,7 +1716,7 @@ function renderTrip(v: TripView): void {
     '<div class="strip" id="strip">' + skeletonStrip(10) + '</div></section></div>' +
     '<div class="actions"><div class="actions-in" id="actions">' + actionsShape(v) + '</div></div>';
   if (tripGone.has(v.trip)) {
-    tripMessage('找不到这班车，可能已经开完了');
+    tripMessage(tr('找不到这班车，可能已经开完了'));
     return;
   }
   if (trips.has(v.trip)) {
@@ -1710,7 +1729,7 @@ function renderTrip(v: TripView): void {
 function waitTop(): string {
   return (
     '<div class="at" id="w-at"><span class="sk w60"></span></div>' +
-    '<div class="when" id="w-big"><span class="pre" id="w-pre" hidden>约</span><span class="num roll" id="w-num"></span><span class="unit roll" id="w-unit"></span>' +
+    '<div class="when" id="w-big"><span class="pre" id="w-pre" hidden>' + tr('约') + '</span><span class="num roll" id="w-num"></span><span class="unit roll" id="w-unit"></span>' +
     '<span class="left roll" id="w-left"></span></div>' +
     '<div class="sub2 roll" id="w-next"></div>'
   );
@@ -1738,7 +1757,7 @@ function tripMessage(text: string): void {
   const actions = document.getElementById('actions');
   if (top) top.innerHTML = '<p class="empty">' + esc(text) + '</p>';
   if (card) card.hidden = true;
-  if (actions) actions.innerHTML = '<button type="button" class="btn secondary" data-back>' + icon('chevron-left') + '<span>返回</span></button>';
+  if (actions) actions.innerHTML = '<button type="button" class="btn secondary" data-back>' + icon('chevron-left') + '<span>' + tr('返回') + '</span></button>';
 }
 
 function refreshTrip(id: string, manual: boolean): Promise<void> {
@@ -1790,8 +1809,8 @@ async function loadTrip(id: string, manual: boolean): Promise<void> {
     if (journey) advanceJourney();
   } catch {
     tripFailed.set(id, Date.now());
-    if (manual) toast('网络不稳定，请稍后再试');
-    else if (tripPage?.trip === id && !trips.has(id)) tripMessage('暂时取不到这班车的数据');
+    if (manual) toast(tr('网络不稳定，请稍后再试'));
+    else if (tripPage?.trip === id && !trips.has(id)) tripMessage(tr('暂时取不到这班车的数据'));
   } finally {
     window.clearTimeout(timer);
     tripBusy.delete(id);
@@ -1801,10 +1820,10 @@ async function loadTrip(id: string, manual: boolean): Promise<void> {
 
 function tripLost(id: string): void {
   tripGone.add(id);
-  if (tripPage?.trip === id) tripMessage('找不到这班车，可能已经开完了');
+  if (tripPage?.trip === id) tripMessage(tr('找不到这班车，可能已经开完了'));
   if (watch?.trip === id) {
     const e = trips.get(id);
-    if (e) alertEnd(e.data, '找不到这班车了', lineName(e.data.route, e.data.type) + ' · 提醒已关闭');
+    if (e) alertEnd(e.data, tr('找不到这班车了'), lineName(e.data.route, e.data.type) + ' · ' + tr('提醒已关闭'));
     endWatch();
   }
 }
@@ -1819,7 +1838,7 @@ function paintTrip(first = false): void {
   const board = t.stops.findIndex((s) => s.seq === tp.seq);
   const dest = tp.dest === null ? -1 : t.stops.findIndex((s) => s.seq === tp.dest);
   if (board < 0 || (tp.dest !== null && dest <= board)) {
-    tripMessage('这班车不经过这个站');
+    tripMessage(tr('这班车不经过这个站'));
     return;
   }
   const p = progress(t, now);
@@ -1827,8 +1846,8 @@ function paintTrip(first = false): void {
   instant = first;
   const c = document.getElementById('t-chip');
   if (c?.classList.contains('sk-chip')) c.outerHTML = chip(t.route, t.color, 't-chip');
-  roll('t-dest', '往 ' + t.dest);
-  document.title = lineName(t.route, t.type) + ' 往 ' + t.dest + ' · ' + APP;
+  roll('t-dest', tr('往 {dest}', { dest: t.dest }));
+  document.title = lineName(t.route, t.type) + ' ' + tr('往 {dest}', { dest: t.dest }) + ' · ' + APP;
   if (dest < 0) paintWait(t, p, board, now);
   else paintRide(t, p, board, dest, now);
   paintStrip(t, p, board, dest, e.fetched, now);
@@ -1836,16 +1855,18 @@ function paintTrip(first = false): void {
   instant = was;
 }
 
-function soon(at: number, now: number, verb: string): string {
+/** How soon the vehicle gets somewhere; with arrive, said as an arrival ("约 3 分钟后到"). */
+function soon(at: number, now: number, arrive: boolean): string {
   const m = Math.round((at - now) / MINUTE);
-  if (m <= 0) return verb === '发车' ? '即将发车' : '即将到站';
-  if (m >= 60) return clock(at) + (verb ? ' ' + verb : '');
-  return '约 ' + m + ' 分钟' + (verb ? '后' + verb : '');
+  if (m <= 0) return tr('即将到站');
+  if (m >= 60) return arrive ? tr('{time} 到', { time: clock(at) }) : clock(at);
+  return arrive ? tr('约 {n} 分钟后到', { n: m }) : tr('约 {n} 分钟', { n: m });
 }
 
 function paintWait(t: TripData, p: Progress, board: number, now: number): void {
   const at = stopInfo(t.stops[board].id);
-  setText('w-at', '在 ' + at.name + (at.platform ? ' ' + at.platform + ' 站台' : ' ') + '上车' + (p.live || t.cancelled ? '' : ' · 按时刻表'));
+  const where = at.platform ? tr('在 {stop} {p} 站台上车', { stop: at.name, p: at.platform }) : tr('在 {stop} 上车', { stop: at.name });
+  setText('w-at', where + (p.live || t.cancelled ? '' : ' · ' + tr('按时刻表')));
   const origin = board === 0;
   // A position AT reported a while ago: the time is only a guess, and how old the position is says why.
   const old = staleness(t, p, now);
@@ -1853,18 +1874,18 @@ function paintWait(t: TripData, p: Progress, board: number, now: number): void {
   let unit = '';
   let left = '';
   let word = true;
-  if (t.cancelled) num = '已取消';
-  else if (p.started && p.at > board + 0.02) num = '已开走';
-  else if (p.started && p.reached === board) num = '已到站';
+  if (t.cancelled) num = tr('已取消');
+  else if (p.started && p.at > board + 0.02) num = tr('已开走');
+  else if (p.started && p.reached === board) num = tr('已到站');
   else {
     const when = eta(t, p, board, now);
     const mins = Math.round((when - now) / MINUTE);
-    if (mins <= 0) num = origin ? '即将发车' : '即将到站';
+    if (mins <= 0) num = tr(origin ? '即将发车' : '即将到站');
     else {
       word = false;
       num = mins >= 60 ? clock(when) : String(mins);
-      unit = mins >= 60 ? (origin ? '发车' : '到站') : origin ? '分钟后发车' : '分钟';
-      if (!origin) left = old ? '位置 ' + old + ' 分钟前' : '还有 ' + (board - p.reached) + ' 站';
+      unit = mins >= 60 ? (origin ? tx('unit', '发车') : tx('unit', '到站')) : tr(origin ? '分钟后发车' : '分钟');
+      if (!origin) left = old ? tr('位置 {n} 分钟前', { n: old }) : tr('还有 {n} 站', { n: board - p.reached });
     }
   }
   document.getElementById('w-big')?.classList.toggle('word', word);
@@ -1886,7 +1907,7 @@ function nextOne(t: TripData, p: Progress, board: number, now: number): string {
   const n = later.find((d) => d.dest === t.dest) ?? later[0];
   if (!n) return '';
   const mins = Math.round((n.at - (Date.now() + b.skew)) / MINUTE);
-  return mins >= 60 ? '下一辆 ' + clock(n.at) : '下一辆约 ' + Math.max(1, mins) + ' 分钟';
+  return mins >= 60 ? tr('下一辆 {time}', { time: clock(n.at) }) : tr('下一辆约 {n} 分钟', { n: Math.max(1, mins) });
 }
 
 function maybeDeps(): void {
@@ -1923,20 +1944,20 @@ function paintRide(t: TripData, p: Progress, board: number, dest: number, now: n
     ride.classList.toggle('off', waiting);
   }
   const to = stopInfo(t.stops[dest].id);
-  setText('r-dest', '下车 ' + to.name + (to.gloss ? ' · ' + to.gloss : ''));
+  setText('r-dest', tr('下车 {stop}', { stop: to.name + (to.gloss ? ' · ' + to.gloss : '') }));
   let left = '';
   let mins = '';
   if (waiting) {
     paintWait(t, p, board, now);
     if (!t.cancelled) {
-      left = '上车后坐 ' + (dest - board) + ' 站';
-      mins = '约 ' + Math.max(1, Math.round((t.stops[dest].at - t.stops[board].at) / MINUTE)) + ' 分钟';
+      left = tr('上车后坐 {n} 站', { n: dest - board });
+      mins = tr('约 {n} 分钟', { n: Math.max(1, Math.round((t.stops[dest].at - t.stops[board].at) / MINUTE)) });
     }
   } else {
     paintOnBoard(t, p, board, dest, now);
     if (p.reached < dest) {
-      left = '还有 ' + (dest - p.reached) + ' 站下车';
-      mins = soon(eta(t, p, dest, now), now, '');
+      left = tr('还有 {n} 站下车', { n: dest - p.reached });
+      mins = soon(eta(t, p, dest, now), now, false);
     }
   }
   roll('r-left', left);
@@ -1954,17 +1975,17 @@ function paintOnBoard(t: TripData, p: Progress, board: number, dest: number, now
   let when = '';
   if (p.reached >= dest) {
     mark = 'circle-check';
-    prev = '已到站';
-    label = '请下车';
+    prev = tr('已到站');
+    label = tr('请下车');
   } else {
     stop = p.reached + 1;
-    label = stop === dest ? '下一站下车' : '下一站';
-    when = soon(eta(t, p, stop, now), now, '到');
+    label = tr(stop === dest ? '下一站下车' : '下一站');
+    when = soon(eta(t, p, stop, now), now, true);
     if (old) {
       mark = 'clock';
-      prev = '位置 ' + old + ' 分钟前';
-    } else if (p.reached === board && p.at === board) prev = '在 ' + stopInfo(t.stops[board].id).name + ' 上车';
-    else prev = '刚过 ' + stopInfo(t.stops[p.reached].id).name;
+      prev = tr('位置 {n} 分钟前', { n: old });
+    } else if (p.reached === board && p.at === board) prev = tx('boarded', '在 {stop} 上车', { stop: stopInfo(t.stops[board].id).name });
+    else prev = tr('刚过 {stop}', { stop: stopInfo(t.stops[p.reached].id).name });
   }
   const info = stopInfo(t.stops[stop].id);
   const pi = document.getElementById('r-pi');
@@ -2065,9 +2086,18 @@ function paintStrip(t: TripData, p: Progress, board: number, dest: number, fetch
     placeStrip(strip, p, true);
   }
   strip.bus.hidden = t.cancelled;
-  setText('s-left', '全程 ' + t.stops.length + ' 站');
+  setText('s-left', tr('全程 {n} 站', { n: t.stops.length }));
   const reported = t.live?.ts ?? null;
-  setText('s-upd', t.cancelled ? '已取消' : !p.live ? '按时刻表' : reported && now - reported > 3 * MINUTE ? clock(reported) + ' 的位置' : clock(fetched) + ' 更新');
+  setText(
+    's-upd',
+    t.cancelled
+      ? tr('已取消')
+      : !p.live
+        ? tr('按时刻表')
+        : reported && now - reported > 3 * MINUTE
+          ? tr('{time} 的位置', { time: clock(reported) })
+          : tr('{time} 更新', { time: clock(fetched) }),
+  );
 }
 
 /** The words of a folded row: what its stops are to the rider, or for the first ones, where the vehicle is. */
@@ -2075,11 +2105,11 @@ function foldText(t: TripData, p: Progress, row: { a: number; b: number }, board
   const last = t.stops.length - 1;
   const name = (i: number) => stopInfo(t.stops[i].id).name;
   const n = row.b - row.a + 1;
-  if (row.a > 0) return row.b === last ? '再往后 ' + n + ' 站到终点 ' + name(last) : '中间还有 ' + n + ' 站';
-  if (dest >= 0 && row.b >= board) return row.b > board ? '上车后已过 ' + (row.b - board) + ' 站' : '在 ' + name(board) + ' 上车';
-  if (!p.started) return '车还没从 ' + name(0) + ' 发车';
-  if (p.at < row.b + 1) return '车还有 ' + (board - p.reached) + ' 站到 ' + name(board);
-  return '已过 ' + n + ' 站 · ' + name(0) + ' 发车';
+  if (row.a > 0) return row.b === last ? tr('再往后 {n} 站到终点 {stop}', { n, stop: name(last) }) : tr('中间还有 {n} 站', { n });
+  if (dest >= 0 && row.b >= board) return row.b > board ? tr('上车后已过 {n} 站', { n: row.b - board }) : tr('在 {stop} 上车', { stop: name(board) });
+  if (!p.started) return tr('车还没从 {stop} 发车', { stop: name(0) });
+  if (p.at < row.b + 1) return tr('车还有 {n} 站到 {stop}', { n: board - p.reached, stop: name(board) });
+  return tr('已过 {n} 站 · {stop} 发车', { n, stop: name(0) });
 }
 
 function buildStrip(box: HTMLElement, t: TripData, p: Progress, rows: Row[], focus: number, board: number, dest: number, key: string): Strip {
@@ -2094,7 +2124,7 @@ function buildStrip(box: HTMLElement, t: TripData, p: Progress, rows: Row[], foc
     const info = stopInfo(t.stops[i].id);
     // The rider's own stops: where they get on while waiting for it, and the one the page is about.
     const own = i === focus || (i === board && waiting);
-    const side = i === focus ? (dest < 0 ? '在这上车' : '在这下车') : i === board ? (waiting ? '在这上车' : '上车') : '';
+    const side = i === focus ? tr(dest < 0 ? '在这上车' : '在这下车') : i === board ? tr(waiting ? '在这上车' : '上车') : '';
     parts.push(
       '<li class="sr' + (own ? ' focus' : '') + '"><span class="node"></span><span class="t"><span class="nm">' + esc(info.name) + '</span>' +
         (info.gloss ? '<small>' + esc(info.gloss) + '</small>' : '') + '</span>' + (side ? '<span class="side">' + side + '</span>' : '') + '</li>',
@@ -2144,18 +2174,18 @@ function paintActions(t: TripData, p: Progress, board: number, dest: number): vo
   let html: string;
   if (dest < 0) {
     const gone = t.cancelled || (p.started && p.at > board + 0.02);
-    const label = board === 0 ? '发车提醒' : '到站提醒';
+    const origin = board === 0;
     html =
-      '<button type="button" class="btn secondary" id="pick"' + (gone ? ' disabled' : '') + '>' + icon('bell-ring') + '<span>下车提醒</span></button>' +
+      '<button type="button" class="btn secondary" id="pick"' + (gone ? ' disabled' : '') + '>' + icon('bell-ring') + '<span>' + tr('下车提醒') + '</span></button>' +
       (w?.arrive
-        ? '<button type="button" class="btn on" id="arrive">' + icon('check') + '<span>' + label + '已开</span></button>'
-        : '<button type="button" class="btn primary" id="arrive"' + (gone ? ' disabled' : '') + '>' + icon('bell') + '<span>' + label + '</span></button>');
+        ? '<button type="button" class="btn on" id="arrive">' + icon('check') + '<span>' + (origin ? tx('button', '发车提醒已开') : tx('button', '到站提醒已开')) + '</span></button>'
+        : '<button type="button" class="btn primary" id="arrive"' + (gone ? ' disabled' : '') + '>' + icon('bell') + '<span>' + tr(origin ? '发车提醒' : '到站提醒') + '</span></button>');
   } else if (t.cancelled) {
-    html = '<div class="status hot">' + icon('triangle-alert') + '<span>这班车已取消</span></div><button type="button" class="btn secondary small" data-back>返回</button>';
+    html = '<div class="status hot">' + icon('triangle-alert') + '<span>' + tr('这班车已取消') + '</span></div><button type="button" class="btn secondary small" data-back>' + tr('返回') + '</button>';
   } else if (p.reached >= dest) {
     html =
-      '<div class="status on">' + icon('circle-check') + '<span>已到 ' + esc(stopInfo(t.stops[dest].id).name) + '</span></div>' +
-      '<button type="button" class="btn primary small" id="done">完成</button>';
+      '<div class="status on">' + icon('circle-check') + '<span>' + tr('已到 {stop}', { stop: esc(stopInfo(t.stops[dest].id).name) }) + '</span></div>' +
+      '<button type="button" class="btn primary small" id="done">' + tr('完成') + '</button>';
   } else html = getoffBar(!!w && w.getoff && w.dest === t.stops[dest].seq, true);
   if (box.dataset.html !== html) {
     box.innerHTML = html;
@@ -2168,8 +2198,8 @@ function getoffBar(on: boolean, live: boolean): string {
   const button = (cls: string, id: string, label: string) =>
     '<button type="button" class="btn ' + cls + ' small"' + (live ? ' id="' + id + '"' : ' disabled') + '>' + label + '</button>';
   return on
-    ? '<div class="status on">' + icon('bell-ring') + '<span>下车提醒已开 · 提前 ' + settings.getoff + ' 站</span></div>' + button('secondary', 'edit', '修改')
-    : '<div class="status">' + icon('bell-off') + '<span>下车提醒已关</span></div>' + button('primary', 'getoff-on', '打开');
+    ? '<div class="status on">' + icon('bell-ring') + '<span>' + tr('下车提醒已开 · 提前 {n} 站', { n: settings.getoff }) + '</span></div>' + button('secondary', 'edit', tr('修改'))
+    : '<div class="status">' + icon('bell-off') + '<span>' + tr('下车提醒已关') + '</span></div>' + button('primary', 'getoff-on', tr('打开'));
 }
 
 /** The action bar while the trip loads: greyed out, in the shape it will have and with the reminders as they are. */
@@ -2177,10 +2207,10 @@ function actionsShape(v: TripView): string {
   const w = watch && watch.trip === v.trip && watch.board === v.seq ? watch : null;
   if (v.dest !== null) return getoffBar(!!w && w.getoff && w.dest === v.dest, false);
   return (
-    '<button type="button" class="btn secondary" disabled>' + icon('bell-ring') + '<span>下车提醒</span></button>' +
+    '<button type="button" class="btn secondary" disabled>' + icon('bell-ring') + '<span>' + tr('下车提醒') + '</span></button>' +
     (w?.arrive
-      ? '<button type="button" class="btn on" disabled>' + icon('check') + '<span>到站提醒已开</span></button>'
-      : '<button type="button" class="btn primary" disabled>' + icon('bell') + '<span>到站提醒</span></button>')
+      ? '<button type="button" class="btn on" disabled>' + icon('check') + '<span>' + tx('button', '到站提醒已开') + '</span></button>'
+      : '<button type="button" class="btn primary" disabled>' + icon('bell') + '<span>' + tr('到站提醒') + '</span></button>')
   );
 }
 
@@ -2208,12 +2238,12 @@ function settle(w: Watch, e: TripEntry, kind: 'arrive' | 'getoff'): string {
   const keys = due(st, t, p, now, settings).filter((k) => k.startsWith('getoff') === (kind === 'getoff'));
   mark(w, keys);
   const last = keys[keys.length - 1];
-  if (last === 'depart-soon') return '快发车了';
-  if (last === 'arrive-lead') return '车还有 ' + (st.board - p.reached) + ' 站就到';
-  if (last === 'arrive-next') return '车下一站就到';
-  if (last === 'arrive-here') return '车已到站';
-  if (last === 'getoff-lead' && st.dest !== null) return '还有 ' + (st.dest - p.reached) + ' 站下车';
-  if (last === 'getoff-next') return '下一站下车';
+  if (last === 'depart-soon') return tr('快发车了');
+  if (last === 'arrive-lead') return tr('车还有 {n} 站就到', { n: st.board - p.reached });
+  if (last === 'arrive-next') return tr('车下一站就到');
+  if (last === 'arrive-here') return tr('车已到站');
+  if (last === 'getoff-lead' && st.dest !== null) return tr('还有 {n} 站下车', { n: st.dest - p.reached });
+  if (last === 'getoff-next') return tr('下一站下车');
   return '';
 }
 
@@ -2229,12 +2259,12 @@ function toggleArrive(): void {
   const e = tp ? trips.get(tp.trip) : undefined;
   if (!tp || !e) return;
   const t = e.data;
-  const label = t.stops[0].seq === tp.seq ? '发车提醒' : '到站提醒';
+  const origin = t.stops[0].seq === tp.seq;
   if (watch && watch.trip === tp.trip && watch.board === tp.seq && watch.arrive) {
     watch.arrive = false;
     if (watch.getoff) saveWatch();
     else endWatch();
-    toast('已关闭' + label);
+    toast(tr(origin ? '已关闭发车提醒' : '已关闭到站提醒'));
     paintTrip();
     return;
   }
@@ -2246,7 +2276,8 @@ function toggleArrive(): void {
   const already = settle(w, e, 'arrive');
   saveWatch();
   syncTicker();
-  toast((already || (got.replaced ? '已改为提醒这一班' : label === '发车提醒' ? '发车前 2 分钟提醒你' : '到站前 ' + settings.arrive + ' 站提醒你')) + '，请保持本页打开');
+  const said = already || (got.replaced ? tr('已改为提醒这一班') : origin ? tr('发车前 2 分钟提醒你') : tr('到站前 {n} 站提醒你', { n: settings.arrive }));
+  toast(tr('{x}，请保持本页打开', { x: said }));
   paintTrip();
   paintWatchbar();
 }
@@ -2269,7 +2300,7 @@ function openPick(): void {
         (info.gloss ? '<small>' + esc(info.gloss) + '</small>' : '') + '</span><span class="time">' + clock(eta(t, p, i, now)) + '</span></button>',
     );
   }
-  openSheet('在哪站下车', rows.length ? '<div class="picks">' + rows.join('') + '</div>' : '<p class="empty">这一站之后没有能下车的站</p>');
+  openSheet(tr('在哪站下车'), rows.length ? '<div class="picks">' + rows.join('') + '</div>' : '<p class="empty">' + tr('这一站之后没有能下车的站') + '</p>');
 }
 
 function pickDest(seq: number): void {
@@ -2288,7 +2319,7 @@ function pickDest(seq: number): void {
     syncTicker();
     paintTrip();
   } else go({ v: 'trip', trip: tp.trip, seq: tp.seq, dest: seq });
-  toast((already || '下车前 ' + settings.getoff + ' 站提醒你') + '，请保持本页打开');
+  toast(tr('{x}，请保持本页打开', { x: already || tr('下车前 {n} 站提醒你', { n: settings.getoff }) }));
 }
 
 let undo: (() => void) | null = null;
@@ -2296,7 +2327,7 @@ let undo: (() => void) | null = null;
 /** A toast with 撤销 for what was just turned off. Only the button takes taps, and only while it shows. */
 function toastUndo(text: string, fn: () => void): void {
   undo = fn;
-  toastEl.innerHTML = esc(text) + '<button type="button" class="undo" id="undo">撤销</button>';
+  toastEl.innerHTML = esc(text) + '<button type="button" class="undo" id="undo">' + tr('撤销') + '</button>';
   toastEl.classList.add('show');
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 5000);
@@ -2313,7 +2344,7 @@ function getoffOff(): void {
   if (w.arrive) saveWatch();
   else endWatch();
   paintTrip();
-  toastUndo('已关闭下车提醒', () => {
+  toastUndo(tr('已关闭下车提醒'), () => {
     // Unless another reminder was turned on since.
     if (watch && watch !== w) return;
     watch = kept;
@@ -2358,7 +2389,7 @@ function checkWatch(): void {
     return;
   }
   if (t.cancelled) {
-    alertEnd(t, lineName(t.route, t.type) + '已取消', '这一班不开了，请改坐下一班');
+    alertEnd(t, tr('{line}已取消', { line: lineName(t.route, t.type) }), tr('这一班不开了，请改坐下一班'));
     endWatch();
     if (tripPage?.trip === w.trip) paintTrip();
     return;
@@ -2394,31 +2425,31 @@ function alertFor(key: AlertKey, t: TripData, p: Progress, st: WatchState, now: 
   let sub = '';
   let strong = true;
   if (key === 'depart-soon') {
-    title = line + '快发车了';
-    sub = '约 ' + mins(0) + ' 分钟后从 ' + at + ' 发车';
+    title = tr('{line}快发车了', { line });
+    sub = tr('约 {n} 分钟后从 {stop} 发车', { n: mins(0), stop: at });
     strong = false;
   } else if (key === 'arrive-lead') {
-    title = line + '还有 ' + (st.board - p.reached) + ' 站到站';
-    sub = '约 ' + mins(st.board) + ' 分钟到 ' + at;
+    title = tr('{line}还有 {n} 站到站', { line, n: st.board - p.reached });
+    sub = tr('约 {n} 分钟到 {stop}', { n: mins(st.board), stop: at });
     strong = false;
   } else if (key === 'arrive-next') {
-    title = line + '下一站就到';
-    sub = bus ? '车快到了，记得招手' : '车快到了';
+    title = tr('{line}下一站就到', { line });
+    sub = tr(bus ? '车快到了，记得招手' : '车快到了');
   } else if (key === 'arrive-here') {
-    title = line + '已到站';
+    title = tr('{line}已到站', { line });
     sub = at;
   } else if (key === 'getoff-lead' && st.dest !== null) {
-    title = '还有 ' + (st.dest - p.reached) + ' 站下车';
-    sub = toName + ' · 约 ' + mins(st.dest) + ' 分钟';
+    title = tr('还有 {n} 站下车', { n: st.dest - p.reached });
+    sub = toName + ' · ' + tr('约 {n} 分钟', { n: mins(st.dest) });
     strong = false;
   } else if (key === 'getoff-next' && st.dest !== null) {
-    title = '下一站下车';
-    sub = toName + (bus ? ' · 记得按下车铃' : ' · 约 ' + mins(st.dest) + ' 分钟');
+    title = tr('下一站下车');
+    sub = toName + ' · ' + (bus ? tr('记得按下车铃') : tr('约 {n} 分钟', { n: mins(st.dest) }));
   } else {
-    title = '已到站，请下车';
+    title = tr('已到站，请下车');
     sub = toName;
   }
-  if (!p.live) sub += ' · 按时刻表';
+  if (!p.live) sub += ' · ' + tr('按时刻表');
   ring(t, title, sub, { v: 'trip', trip: t.trip, seq: t.stops[st.board].seq, dest: st.getoff && st.dest !== null ? t.stops[st.dest].seq : null }, strong);
 }
 
@@ -2571,23 +2602,26 @@ function paintWatchbar(): void {
 function watchText(w: Watch): string {
   const e = trips.get(w.trip);
   const st = e ? stateOf(w, e.data) : null;
-  if (!e || !st) return w.getoff && w.dest !== null ? '下车提醒已开' : '到站提醒已开';
+  if (!e || !st) return tr(w.getoff && w.dest !== null ? '下车提醒已开' : '到站提醒已开');
   const t = e.data;
-  if (t.cancelled) return '这班车已取消';
+  if (t.cancelled) return tr('这班车已取消');
   const now = Date.now() + e.skew;
   const p = progress(t, now);
   const onBoard = p.started && p.reached >= st.board;
   if (onBoard && st.getoff && st.dest !== null) {
     const left = st.dest - p.reached;
-    return left > 0 ? '还有 ' + left + ' 站下车 · ' + soon(eta(t, p, st.dest, now), now, '') : '已到站，请下车';
+    return left > 0 ? tr('还有 {n} 站下车', { n: left }) + ' · ' + soon(eta(t, p, st.dest, now), now, false) : tr('已到站，请下车');
   }
   const at = stopInfo(t.stops[st.board].id).name;
-  if (onBoard) return (p.at > st.board + 0.02 ? '已开走 · ' : '已到站 · ') + at;
+  if (onBoard) return tr(p.at > st.board + 0.02 ? '已开走' : '已到站') + ' · ' + at;
   const when = eta(t, p, st.board, now);
   const m = Math.round((when - now) / MINUTE);
-  const time = m >= 60 ? clock(when) + ' ' : '约 ' + m + ' 分钟';
-  if (st.board === 0) return m <= 0 ? '即将发车 · ' + at : time + '从 ' + at + ' 发车';
-  return m <= 0 ? '即将到站 · ' + at : time + '到 ' + at;
+  if (st.board === 0) {
+    if (m <= 0) return tr('即将发车') + ' · ' + at;
+    return m >= 60 ? tr('{time} 从 {stop} 发车', { time: clock(when), stop: at }) : tr('约 {n} 分钟后从 {stop} 发车', { n: m, stop: at });
+  }
+  if (m <= 0) return tr('即将到站') + ' · ' + at;
+  return m >= 60 ? tr('{time} 到 {stop}', { time: clock(when), stop: at }) : tr('约 {n} 分钟到 {stop}', { n: m, stop: at });
 }
 
 /** While a route is being followed, the bar on other pages says where it is up to and leads back to it. */
@@ -2737,7 +2771,7 @@ function endOf(key: string): End | null {
 }
 
 function endName(e: End): string {
-  return e === 'here' ? '我的位置' : e.name;
+  return e === 'here' ? tr('我的位置') : e.name;
 }
 
 function endPoint(e: End): { lat: number; lon: number } | null {
@@ -2767,6 +2801,11 @@ function storeSaved(list: Saved[]): void {
   write(SAVED_KEY, JSON.stringify(list.slice().sort((a, b) => rank(a) - rank(b))));
 }
 
+/** A kept place's name as shown: the names offered (家, 公司) in the page's language, any other as it was given. */
+function labelText(label: string): string {
+  return LABELS.some((x) => x[0] === label) ? tr(label) : label;
+}
+
 function iconOf(label: string): string {
   const hit = LABELS.find((x) => x[0] === label);
   return hit ? hit[1] : 'map-pin';
@@ -2774,7 +2813,7 @@ function iconOf(label: string): string {
 
 /** A kept place as an end: its own name stands for it ("家"), with the address beneath. */
 function savedSpot(s: Saved): Spot {
-  return s.label === s.name ? { name: s.name, sub: s.sub, lat: s.lat, lon: s.lon } : { name: s.label, sub: s.name, lat: s.lat, lon: s.lon };
+  return s.label === s.name ? { name: s.name, sub: s.sub, lat: s.lat, lon: s.lon } : { name: labelText(s.label), sub: s.name, lat: s.lat, lon: s.lon };
 }
 
 function recentDests(): Spot[] {
@@ -2792,7 +2831,7 @@ function placeSpot(p: Place): Spot | null {
   const hits = placeStops(stops, p);
   if (!hits.length) return null;
   const st = hits.find((s) => s.station);
-  if (st) return { name: p.zh, sub: p.en, lat: st.lat, lon: st.lon };
+  if (st) return { name: placeName(p), sub: placeSub(p), lat: st.lat, lon: st.lon };
   const n = Math.min(hits.length, 30);
   let lat = 0;
   let lon = 0;
@@ -2800,7 +2839,7 @@ function placeSpot(p: Place): Spot | null {
     lat += hits[i].lat;
     lon += hits[i].lon;
   }
-  return { name: p.zh, sub: p.en, lat: lat / n, lon: lon / n };
+  return { name: placeName(p), sub: placeSub(p), lat: lat / n, lon: lon / n };
 }
 
 function stopSpot(s: Stop): Spot {
@@ -2821,7 +2860,7 @@ function stopGroups(found: Stop[], merge: boolean): Array<{ spot: Spot; mode: nu
     const codes = g.map((s) => s.code).sort((a, b) => Number(a) - Number(b));
     const spot = {
       name: g[0].name,
-      sub: '站号 ' + codes.join('、') + (gloss ? ' · ' + gloss : ''),
+      sub: tr('站号 {code}', { code: list(codes) }) + (gloss ? ' · ' + gloss : ''),
       lat: g.reduce((n, s) => n + s.lat, 0) / g.length,
       lon: g.reduce((n, s) => n + s.lon, 0) / g.length,
     };
@@ -2852,11 +2891,20 @@ function spotRow(s: Spot, act: string, key: number | string, mark: string): stri
 function stopLabel(s: PlanStop): string {
   // A name that already says its platform ("Stop G Te Waihorotiu Station") is not told it again.
   if (!s.platform || s.name.split(' ').includes(s.platform)) return s.name;
-  return s.name + ' ' + s.platform + '\u00a0站\u2060台';
+  if (!showChinese()) return s.name + ', ' + tr('{p} 站台', { p: s.platform }).replace(' ', '\u00a0');
+  return s.name + ' ' + s.platform + '\u00a0站\u2060台'; // zh only: the platform's word kept whole
 }
 
 function dark(): boolean {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const c = lookChoice();
+  return c === 'auto' ? window.matchMedia('(prefers-color-scheme: dark)').matches : c === 'dark';
+}
+
+/** Sets the look on the page: the style sheet follows the phone unless data-theme says otherwise (index.html does it too, before the first paint). */
+function applyLook(): void {
+  const c = lookChoice();
+  if (c === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = c;
 }
 
 /**
@@ -2867,18 +2915,18 @@ function dark(): boolean {
 function endsHtml(back: boolean): string {
   const to = form.to;
   return (
-    (back ? header('路线方案') : '<header class="nav plain"><div class="nav-in"><h1 class="ttl">查路线</h1></div></header>') +
+    (back ? header(tr('路线方案')) : '<header class="nav plain"><div class="nav-in"><h1 class="ttl">' + tr('查路线') + '</h1></div></header>') +
     '<section class="ends-wrap"><div class="ends">' +
     '<div class="fields"><button type="button" class="field" data-field="from"><i class="pin a"></i><span>' + esc(endName(form.from)) + '</span></button>' +
-    '<button type="button" class="field" data-field="to"><i class="pin b"></i>' + (to ? '<span>' + esc(endName(to)) + '</span>' : '<span class="ph">输入终点</span>') + '</button></div>' +
-    '<button type="button" class="nav-btn swap" id="swap" aria-label="交换起点和终点"' + (to ? '' : ' disabled') + '>' + icon('arrow-down-up') + '</button></div>' +
-    (!back && to ? '<div class="ends-go"><button type="button" class="btn primary" id="go-plans">' + icon('route') + '<span>查路线</span></button></div>' : '') +
+    '<button type="button" class="field" data-field="to"><i class="pin b"></i>' + (to ? '<span>' + esc(endName(to)) + '</span>' : '<span class="ph">' + tr('输入终点') + '</span>') + '</button></div>' +
+    '<button type="button" class="nav-btn swap" id="swap" aria-label="' + tr('交换起点和终点') + '"' + (to ? '' : ' disabled') + '>' + icon('arrow-down-up') + '</button></div>' +
+    (!back && to ? '<div class="ends-go"><button type="button" class="btn primary" id="go-plans">' + icon('route') + '<span>' + tx('button', '查路线') + '</span></button></div>' : '') +
     '</section>'
   );
 }
 
 function renderRoute(): void {
-  document.title = '查路线 · ' + APP;
+  document.title = tr('查路线') + ' · ' + APP;
   root.innerHTML = endsHtml(false) + '<div class="page" id="rlists"></div>';
   paintRouteLists();
   if (form.from === 'here' && !here && !locating && read(GEO_KEY) === '1') locate(true);
@@ -2892,13 +2940,13 @@ function paintRouteLists(): void {
   for (const pair of LABELS.slice(0, 2)) {
     if (saved.some((s) => s.label === pair[0])) continue;
     rows.push(
-      '<button type="button" class="row" data-label="' + pair[0] + '"><span class="lead">' + icon(pair[1]) + '</span><span class="t"><span class="nm">' + pair[0] + '</span>' +
-        '<span class="meta">添加地址</span></span>' + icon('chevron-right', 'chev') + '</button>',
+      '<button type="button" class="row" data-label="' + pair[0] + '"><span class="lead">' + icon(pair[1]) + '</span><span class="t"><span class="nm">' + labelText(pair[0]) + '</span>' +
+        '<span class="meta">' + tx('unset', '添加地址') + '</span></span>' + icon('chevron-right', 'chev') + '</button>',
     );
   }
-  let html = '<div class="card"><div class="card-head"><span>常用地址</span><button type="button" class="card-act" id="manage-saved">管理</button></div>' + rows.join('') + '</div>';
+  let html = '<div class="card"><div class="card-head"><span>' + tr('常用地址') + '</span><button type="button" class="card-act" id="manage-saved">' + tr('管理') + '</button></div>' + rows.join('') + '</div>';
   const recent = recentDests();
-  if (recent.length) html += '<div class="card"><div class="card-head"><span>最近去过</span></div>' + recent.map((s, i) => spotRow(s, 'dest', i, 'history')).join('') + '</div>';
+  if (recent.length) html += '<div class="card"><div class="card-head"><span>' + tr('最近去过') + '</span></div>' + recent.map((s, i) => spotRow(s, 'dest', i, 'history')).join('') + '</div>';
   box.innerHTML = html;
 }
 
@@ -2922,16 +2970,16 @@ function swapEnds(): void {
 // ---- picking a place
 
 function renderPick(v: PickView): void {
-  const hint = v.field === 'from' ? '从哪里出发' : v.field === 'to' ? '去哪里' : v.label ? v.label + '在哪里' : '搜地点或地址';
-  document.title = (v.field === 'from' ? '起点' : v.field === 'to' ? '终点' : v.label || '常用地址') + ' · ' + APP;
+  const hint = v.field === 'from' ? tr('从哪里出发') : v.field === 'to' ? tr('去哪里') : v.label ? tr('{label}在哪里', { label: labelText(v.label) }) : tr('搜地点或地址');
+  document.title = (v.field === 'from' ? tr('起点') : v.field === 'to' ? tr('终点') : v.label ? labelText(v.label) : tr('常用地址')) + ' · ' + APP;
   pickQuery = '';
   pickRemote = { q: '', list: null };
   pickLocating = false;
   root.innerHTML =
-    '<header class="nav"><div class="nav-in"><button type="button" class="nav-btn" data-back aria-label="返回">' + icon('chevron-left', 'n') + '</button>' +
+    '<header class="nav"><div class="nav-in"><button type="button" class="nav-btn" data-back aria-label="' + tr('返回') + '">' + icon('chevron-left', 'n') + '</button>' +
     '<label class="search pick-q">' + icon('search') +
     '<input id="pq" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + hint + '" aria-label="' + hint + '">' +
-    '<button type="button" class="clear" id="pclear" aria-label="清除" hidden>' + icon('x') + '</button></label></div></header><div class="page pick-page"><div id="plist"></div></div>';
+    '<button type="button" class="clear" id="pclear" aria-label="' + tr('清除') + '" hidden>' + icon('x') + '</button></label></div></header><div class="page pick-page"><div id="plist"></div></div>';
   const input = document.getElementById('pq') as HTMLInputElement;
   const clear = document.getElementById('pclear') as HTMLButtonElement;
   input.addEventListener('input', () => {
@@ -2969,7 +3017,7 @@ function searchPlaces(): void {
     // The stops found wait for this answer, so a slow one is given up after a few seconds.
     const stop = new AbortController();
     const timer = window.setTimeout(() => stop.abort(), 5_000);
-    fetch('/api/places?q=' + encodeURIComponent(q) + near, { signal: stop.signal })
+    fetch('/api/places?q=' + encodeURIComponent(q) + near + (showChinese() ? '' : '&lang=en'), { signal: stop.signal })
       .then((res) => (res.ok ? (res.json() as Promise<{ places?: Array<Spot & { what?: string }> }>) : null))
       .then((body) => {
         if (seq !== pickSeq) return;
@@ -3000,17 +3048,17 @@ function paintPick(): void {
     rows.length ? '<div class="card">' + (head ? '<div class="card-head"><span>' + head + '</span></div>' : '') + rows.join('') + '</div>' : '';
   const hereRow = (text: string) =>
     '<button type="button" class="row action" data-spot="here"' + (pickLocating ? ' disabled' : '') + '><span class="lead">' + icon('locate-fixed') + '</span>' +
-    '<span class="t"><span class="nm">' + (pickLocating ? '正在定位…' : text) + '</span></span></button>';
+    '<span class="t"><span class="nm">' + (pickLocating ? tr('正在定位…') : text) + '</span></span></button>';
   if (!q) {
     let html = '';
     if (v.field === 'from') {
       // Without a position now, the last one is offered as well.
       const last = here ? null : lastStart();
-      html += '<div class="card">' + hereRow('我的位置') + (last ? row(last.spot, 'history') : '') + '</div>';
-    } else if (v.field === 'save') html += '<div class="card">' + hereRow('用我现在的位置') + '</div>';
+      html += '<div class="card">' + hereRow(tr('我的位置')) + (last ? row(last.spot, 'history') : '') + '</div>';
+    } else if (v.field === 'save') html += '<div class="card">' + hereRow(tr('用我现在的位置')) + '</div>';
     if (v.field !== 'save') html += card(loadSaved().map((s) => row(savedSpot(s), iconOf(s.label))));
     const recent = recentDests();
-    html += card(recent.map((s) => row(s, 'history')), '最近去过');
+    html += card(recent.map((s) => row(s, 'history')), tr('最近去过'));
     // The places the home page offers, once the stops that place them are known; this card comes last, so it does not
     // push anything down when it does.
     const popular: string[] = [];
@@ -3019,7 +3067,7 @@ function paintPick(): void {
       const s = p ? placeSpot(p) : null;
       if (p && s && !recent.some((x) => x.name === s.name)) popular.push(row(s, KIND_ICON[p.kind] ?? 'map-pin'));
     }
-    html += card(popular, '热门地点');
+    html += card(popular, tr('热门地点'));
     box.innerHTML = html;
     return;
   }
@@ -3047,7 +3095,7 @@ function paintPick(): void {
   const none = !rows.length && !waiting;
   box.innerHTML =
     '<div class="card">' + rows.join('') + (waiting ? skeletonRows(2) : '') +
-    (none ? '<p class="empty">没有找到“' + esc(q) + '”' + (/[\u3400-\u9fff]/.test(q) ? '，试试英文名' : '') + '</p>' : '') + '</div>';
+    (none ? '<p class="empty">' + tr(/[\u3400-\u9fff]/.test(q) ? '没有找到“{q}”，试试英文名' : '没有找到“{q}”', { q: esc(q) }) + '</p>' : '') + '</div>';
 }
 
 function chooseSpot(key: string): void {
@@ -3078,7 +3126,7 @@ function keepSpot(v: PickView, s: Spot): void {
   const list = loadSaved().filter((x) => x.label !== label);
   list.push({ name: s.name, sub: s.sub, lat: s.lat, lon: s.lon, label });
   storeSaved(list);
-  toast('已保存' + (v.label ? '“' + label + '”' : ''));
+  toast(v.label ? tr('已保存“{label}”', { label: labelText(label) }) : tr('已保存'));
   back();
 }
 
@@ -3086,18 +3134,18 @@ function keepSpot(v: PickView, s: Spot): void {
 function saveHere(v: PickView): void {
   const put = (lat: number, lon: number) => {
     if (!inAuckland(lat, lon)) {
-      toast('只能保存奥克兰范围内的地址');
+      toast(tr('只能保存奥克兰范围内的地址'));
       return;
     }
     const near = ready ? nearby(stops, lat, lon, 1)[0]?.stop.name : undefined;
-    keepSpot(v, { name: near ? near + ' 附近' : '保存时的位置', sub: '', lat, lon });
+    keepSpot(v, { name: near ? tr('{near} 附近', { near }) : tr('保存时的位置'), sub: '', lat, lon });
   };
   if (here && Date.now() - hereAt < 2 * MINUTE) {
     put(here.lat, here.lon);
     return;
   }
   if (!('geolocation' in navigator)) {
-    toast('这个浏览器不能定位，可以直接搜索');
+    toast(tr('这个浏览器不能定位，可以直接搜索'));
     return;
   }
   pickLocating = true;
@@ -3115,7 +3163,7 @@ function saveHere(v: PickView): void {
       pickLocating = false;
       if (err.code === 1) write(GEO_KEY, '0');
       if (view === v) paintPick();
-      toast(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索');
+      toast(tr(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索'));
     },
     { enableHighAccuracy: true, timeout: 12_000, maximumAge: MINUTE },
   );
@@ -3135,11 +3183,11 @@ function syncForm(v: PlansView): void {
 
 function renderPlans(v: PlansView): void {
   syncForm(v);
-  document.title = '路线方案 · ' + APP;
+  document.title = tr('路线方案') + ' · ' + APP;
   const tab = (o: Order, label: string) =>
     '<button type="button" role="tab" data-order="' + o + '" aria-selected="' + (order === o) + '"' + (order === o ? ' class="on"' : '') + '>' + label + '</button>';
   root.innerHTML =
-    endsHtml(true) + '<div class="page"><nav class="seg p-tabs' + (order === 'best' ? ' one' : '') + '" role="tablist">' + tab('best', '推荐') + tab('transfers', '少换乘') + tab('walk', '少走路') + '</nav>' +
+    endsHtml(true) + '<div class="page"><nav class="seg p-tabs' + (order === 'best' ? ' one' : '') + '" role="tablist">' + tab('best', tr('推荐')) + tab('transfers', tr('少换乘')) + tab('walk', tr('少走路')) + '</nav>' +
     '<div id="plans"></div></div>';
   paintPlans();
   void loadPlans(false);
@@ -3272,15 +3320,15 @@ function paintPlans(): void {
     setHtml(box, html);
   };
   const otherStart =
-    '<button type="button" class="row" data-field="from"><span class="lead">' + icon('map-pin') + '</span><span class="t"><span class="nm">改选起点</span></span>' + icon('chevron-right', 'chev') + '</button>';
+    '<button type="button" class="row" data-field="from"><span class="lead">' + icon('map-pin') + '</span><span class="t"><span class="nm">' + tr('改选起点') + '</span></span>' + icon('chevron-right', 'chev') + '</button>';
   // No position for 我的位置, and nothing still to catch from the routes found before: ask for it.
   if (planState === 'nogps' && (!set || !set.plans.some((p) => p.dep > now - MINUTE))) {
     const last = lastStart();
     state(
-      '<div class="card">' + (locating ? '<div class="row"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">正在定位…</span></span></div>' :
-        '<button type="button" class="row action" data-locate><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">使用我的位置</span></span></button>') +
+      '<div class="card">' + (locating ? '<div class="row"><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">' + tr('正在定位…') + '</span></span></div>' :
+        '<button type="button" class="row action" data-locate><span class="lead">' + icon('locate-fixed') + '</span><span class="t"><span class="nm">' + tr('使用我的位置') + '</span></span></button>') +
         (last
-          ? '<button type="button" class="row" data-from-last><span class="lead">' + icon('history') + '</span><span class="t"><span class="nm">从上次的位置出发</span>' +
+          ? '<button type="button" class="row" data-from-last><span class="lead">' + icon('history') + '</span><span class="t"><span class="nm">' + tr('从上次的位置出发') + '</span>' +
             '<span class="meta">' + esc(last.meta) + '</span></span>' + icon('chevron-right', 'chev') + '</button>'
           : '') +
         otherStart + '</div>',
@@ -3288,14 +3336,14 @@ function paintPlans(): void {
     return;
   }
   if (planState === 'outside') {
-    state('<div class="card"><p class="empty">只能查奥克兰范围内的路线</p>' + otherStart + '</div>');
+    state('<div class="card"><p class="empty">' + tr('只能查奥克兰范围内的路线') + '</p>' + otherStart + '</div>');
     return;
   }
   if (!set) {
     if (planState === 'busy' || planState === 'fail' || planState === 'offline') {
-      const why = planState === 'busy' ? '查路线的人有点多，请稍后再试' : planState === 'offline' ? '网络连接不上' : '路线暂时查不到';
+      const why = tr(planState === 'busy' ? '查路线的人有点多，请稍后再试' : planState === 'offline' ? '网络连接不上' : '路线暂时查不到');
       state(
-        '<div class="card"><p class="empty">' + why + '</p><button type="button" class="row action center" data-retry><span class="t"><span class="nm">重试</span></span></button></div>',
+        '<div class="card"><p class="empty">' + why + '</p><button type="button" class="row action center" data-retry><span class="t"><span class="nm">' + tr('重试') + '</span></span></button></div>',
       );
     } else state('<div class="card">' + skeletonPlans(guessRows()) + '</div>', 'one');
     return;
@@ -3305,7 +3353,7 @@ function paintPlans(): void {
     const walk = set.walk;
     state(
       '<div class="card"><p class="empty">' +
-        (set.plans.length ? '正在找下一班…' : walk ? '离得很近，走路约 ' + Math.max(1, Math.round(walk.secs / 60)) + ' 分钟，' + distance(walk.metres) : '附近没有合适的公交') +
+        (set.plans.length ? tr('正在找下一班…') : walk ? tr('离得很近，走路约 {n} 分钟，{d}', { n: Math.max(1, Math.round(walk.secs / 60)), d: distance(walk.metres) }) : tr('附近没有合适的公交')) +
         '</p></div>',
     );
     return;
@@ -3337,7 +3385,7 @@ function skeletonPlans(n: number): string {
 }
 
 function summary(p: Plan): string {
-  return (p.transfers ? '换乘 ' + p.transfers + ' 次' : '不用换车') + ' · 坐 ' + ridden(p) + ' 站' + (p.walk >= 10 ? ' · 走 ' + distance(p.walk) : '');
+  return (p.transfers ? tr('换乘 {n} 次', { n: p.transfers }) : tr('不用换车')) + ' · ' + tr('坐 {n} 站', { n: ridden(p) }) + (p.walk >= 10 ? ' · ' + tr('走 {d}', { d: distance(p.walk) }) : '');
 }
 
 /** One choice of route: the next of its departures in full, and when the others with the same rides leave. */
@@ -3345,15 +3393,15 @@ function planRow(v: PlansView, group: Plan[], k: number, now: number): string {
   const p = group[0];
   const legs: string[] = [];
   for (const l of p.legs) {
-    const leg = l.kind === 'walk' ? '<span class="lw">' + icon('footprints') + minutes(l.dep, l.arr) + ' 分</span>' : chip(l.route, l.color);
+    const leg = l.kind === 'walk' ? '<span class="lw">' + icon('footprints') + tr('{n} 分', { n: minutes(l.dep, l.arr) }) + '</span>' : chip(l.route, l.color);
     // A chevron goes with the leg after it, so a wrapped line never ends in one.
     legs.push(legs.length ? '<span class="p-leg">' + icon('chevron-right', 'sep') + leg + '</span>' : leg);
   }
   return (
-    '<a class="plan" href="/r/' + v.from + '/' + v.to + '/' + k + '"><div class="p-top"><span class="p-min"><b>' + minutes(p.dep, p.arr) + '</b>分钟</span>' +
+    '<a class="plan" href="/r/' + v.from + '/' + v.to + '/' + k + '"><div class="p-top"><span class="p-min"><b>' + minutes(p.dep, p.arr) + '</b>' + tr('分钟') + '</span>' +
     '<span class="p-time">' + clock(p.dep) + ' – ' + clock(p.arr) + '</span></div><div class="p-legs">' + legs.join('') + '</div>' +
     '<div class="p-sum">' + summary(p) + '</div>' + liveHint(p, now) +
-    (group.length > 1 ? '<div class="p-also">' + group.map((x) => clock(x.dep)).join(' · ') + ' 出发</div>' : '') + '</a>'
+    (group.length > 1 ? '<div class="p-also">' + tr('{time} 出发', { time: group.map((x) => clock(x.dep)).join(' · ') }) + '</div>' : '') + '</a>'
   );
 }
 
@@ -3367,9 +3415,9 @@ function rideNow(l: RideLeg): { t: TripData; p: Progress; board: number; dest: n
   return { t: e.data, p: progress(e.data, now), board: idx[0], dest: idx[1], now };
 }
 
-/** "发车" where the ride gets on at the start of its route, "到站" anywhere else. */
-function verbAt(l: RideLeg, x: { board: number } | null): string {
-  return l.first || x?.board === 0 ? '发车' : '到站';
+/** Whether the ride gets on where its route starts, so the vehicle leaves there (发车) rather than arrives (到站). */
+function originAt(l: RideLeg, x: { board: number } | null): boolean {
+  return !!l.first || x?.board === 0;
 }
 
 /** A trip asked of AT and not answered yet, so its figures wait as skeletons rather than show the timetable first. */
@@ -3381,19 +3429,24 @@ function tripLoading(id: string): boolean {
 function liveHint(p: Plan, now: number): string {
   const r = rides(p)[0];
   if (!r) return '';
-  const where = r.from.platform ? r.from.platform + ' 站台' : r.from.name;
+  const where = r.from.platform ? tr('{p} 站台', { p: r.from.platform }) : r.from.name;
   const line = lineName(r.route, r.type);
   const x = rideNow(r);
-  const at = (when: string) => (verbAt(r, x) === '发车' ? when + '发车 · ' + where : when + '到 ' + where);
-  if (x && x.t.cancelled) return '<div class="p-live off"><span>' + esc(line) + '这一班已取消</span></div>';
+  const origin = originAt(r, x);
+  if (x && x.t.cancelled) return '<div class="p-live off"><span>' + esc(tr('{line}这一班已取消', { line })) + '</span></div>';
   if (x && x.p.live) {
-    if (x.p.started && x.p.at > x.board + 0.02) return '<div class="p-live off"><span>' + esc(line) + '已开走</span></div>';
-    if (x.board > 0 && x.p.reached >= x.board) return '<div class="p-live"><i class="live"></i><span>' + esc(line + '已到 ' + where) + '</span></div>';
+    if (x.p.started && x.p.at > x.board + 0.02) return '<div class="p-live off"><span>' + esc(tr('{line}已开走', { line })) + '</span></div>';
+    if (x.board > 0 && x.p.reached >= x.board) return '<div class="p-live"><i class="live"></i><span>' + esc(tr('{line}已到 {where}', { line, where })) + '</span></div>';
     const m = Math.round((eta(x.t, x.p, x.board, x.now) - x.now) / MINUTE);
-    return '<div class="p-live"><i class="live"></i><span>' + esc(line + (m <= 0 ? at('即将') : ' ' + at(m + ' 分钟后'))) + '</span></div>';
+    const said =
+      m <= 0
+        ? tr(origin ? '{line}即将发车 · {where}' : '{line}即将到 {where}', { line, where })
+        : tr(origin ? '{line} {n} 分钟后发车 · {where}' : '{line} {n} 分钟后到 {where}', { line, n: m, where });
+    return '<div class="p-live"><i class="live"></i><span>' + esc(said) + '</span></div>';
   }
   const when = x ? eta(x.t, x.p, x.board, x.now) : r.dep;
-  return '<div class="p-live sched">' + icon('clock') + '<span>' + esc(line + ' ' + (day(when) === day(now) ? '' : day(when) + ' ') + at(clock(when) + ' ')) + '</span></div>';
+  const time = (day(when) === day(now) ? '' : day(when) + ' ') + clock(when);
+  return '<div class="p-live sched">' + icon('clock') + '<span>' + esc(tr(origin ? '{line} {time} 发车 · {where}' : '{line} {time} 到 {where}', { line, time, where })) + '</span></div>';
 }
 
 // ---- one route in detail
@@ -3403,7 +3456,7 @@ function currentPlan(v: PlansView): Plan | null {
 }
 
 function renderPlan(v: Extract<View, { v: 'plan' }>): void {
-  document.title = '路线详情 · ' + APP;
+  document.title = tr('路线详情') + ' · ' + APP;
   const p = currentPlan(v);
   if (!p) {
     // Drawn in the layout the route will have, the map above, so nothing moves when it comes.
@@ -3424,8 +3477,8 @@ function renderPlan(v: Extract<View, { v: 'plan' }>): void {
   const b = endOf(v.to);
   root.innerHTML =
     mapBox('') +
-    '<div class="dsheet"><div class="d-head"><div class="p-top"><span class="p-min"><b>' + minutes(p.dep, p.arr) + '</b>分钟</span>' +
-    '<span class="p-time">' + clock(p.dep) + ' 出发 · ' + clock(p.arr) + ' 到</span></div><div class="p-sum">' + summary(p) + '</div></div>' +
+    '<div class="dsheet"><div class="d-head"><div class="p-top"><span class="p-min"><b>' + minutes(p.dep, p.arr) + '</b>' + tr('分钟') + '</span>' +
+    '<span class="p-time">' + tr('{time} 出发', { time: clock(p.dep) }) + ' · ' + tr('{time} 到', { time: clock(p.arr) }) + '</span></div><div class="p-sum">' + summary(p) + '</div></div>' +
     '<ol class="legs">' + legsHtml(p, b ? endName(b) : '') + '</ol></div>' +
     '<div class="actions"><div class="actions-in" id="actions"></div></div>';
   paintPlanLive();
@@ -3444,7 +3497,7 @@ function renderPlan(v: Extract<View, { v: 'plan' }>): void {
  */
 function mapBox(cls: string, more = ''): string {
   return (
-    '<div class="mapbox' + (cls ? ' ' + cls : '') + (canMap() ? '' : ' off') + '" id="map"><button type="button" class="nav-btn float" data-back aria-label="返回">' +
+    '<div class="mapbox' + (cls ? ' ' + cls : '') + (canMap() ? '' : ' off') + '" id="map"><button type="button" class="nav-btn float" data-back aria-label="' + tr('返回') + '">' +
     icon('chevron-left', 'n') + '</button>' + more + '</div>'
   );
 }
@@ -3463,7 +3516,7 @@ function showMap(p: Plan, pad: { top: number; bottom: number; left: number; righ
       // MapLibre did not load after all (a dropped connection): the box keeps its size and says so.
       if (!box.classList.contains('off') && !box.querySelector('.map-miss')) {
         box.classList.add('miss');
-        box.insertAdjacentHTML('beforeend', '<p class="map-miss">地图暂时显示不了</p>');
+        box.insertAdjacentHTML('beforeend', '<p class="map-miss">' + tr('地图暂时显示不了') + '</p>');
       }
       return;
     }
@@ -3484,8 +3537,12 @@ function legsHtml(p: Plan, toName: string): string {
     const next = p.legs[i + 1];
     if (l.kind === 'walk') {
       const lastLeg = !next;
-      const title = lastLeg ? '下车后步行 ' + distance(l.metres) : next.kind === 'ride' ? '走到 ' + stopLabel(next.from) + (i > 0 ? ' 换乘' : '') : '步行 ' + distance(l.metres);
-      const sub = lastLeg ? '到 ' + toName : '步行 ' + distance(l.metres) + '，约 ' + minutes(l.dep, l.arr) + ' 分钟';
+      const title = lastLeg
+        ? tr('下车后步行 {d}', { d: distance(l.metres) })
+        : next.kind === 'ride'
+          ? tr(i > 0 ? '走到 {stop} 换乘' : '走到 {stop}', { stop: stopLabel(next.from) })
+          : tr('步行 {d}', { d: distance(l.metres) });
+      const sub = lastLeg ? tr('到 {place}', { place: toName }) : tr('步行 {d}，约 {n} 分钟', { d: distance(l.metres), n: minutes(l.dep, l.arr) });
       out.push(
         '<li class="lg walk' + (lastLeg ? ' last' : '') + '"><span class="lg-ic">' + icon(lastLeg ? 'map-pin' : 'footprints') + '</span><div class="lg-b"><div class="lg-t">' + esc(title) + '</div>' +
           '<div class="lg-s">' + esc(sub) + '</div></div></li>',
@@ -3496,11 +3553,11 @@ function legsHtml(p: Plan, toName: string): string {
     const color = l.color ? ' style="--c:#' + l.color + '"' : '';
     // The LED sign below says where the bus goes, as the bus itself does.
     out.push(
-      '<li class="lg ride"' + color + '><span class="lg-ic">' + icon(modeIcon(l.type)) + '</span><div class="lg-b"><div class="lg-t">坐 ' + esc(lineName(l.route, l.type)) + '</div>' +
+      '<li class="lg ride"' + color + '><span class="lg-ic">' + icon(modeIcon(l.type)) + '</span><div class="lg-b"><div class="lg-t">' + esc(tr('坐 {line}', { line: lineName(l.route, l.type) })) + '</div>' +
         '<div class="led"><b>' + esc(l.route) + '</b><span>' + esc(l.dest.toUpperCase()) + '</span></div><div class="lg-live" id="ll' + i + '"></div>' +
-        '<div class="lg-s">坐 ' + n + ' 站，在 ' + esc(stopLabel(l.to)) + ' 下车</div>' +
+        '<div class="lg-s">' + esc(tr('坐 {n} 站，在 {stop} 下车', { n, stop: stopLabel(l.to) })) + '</div>' +
         (l.stops.length
-          ? '<button type="button" class="lg-more" data-stops="' + i + '" aria-expanded="false">途经 ' + l.stops.length + ' 站' + icon('chevron-down') + '</button>' +
+          ? '<button type="button" class="lg-more" data-stops="' + i + '" aria-expanded="false">' + tr('途经 {n} 站', { n: l.stops.length }) + icon('chevron-down') + '</button>' +
             '<ol class="lg-stops" id="ls' + i + '" hidden>' + l.stops.map((s) => '<li>' + esc(s.name) + glossOf(s.id) + '</li>').join('') + '</ol>'
           : '') +
         '</div></li>',
@@ -3536,8 +3593,8 @@ function paintPlanLive(): void {
   // While this route is being followed, the way back to it, at the step it is up to.
   const going = !!journey && samePlan(journey.plan, p);
   const html =
-    '<button type="button" class="btn ' + (on ? 'on' : 'secondary') + '" id="remind">' + icon(on ? 'check' : 'bell') + '<span>' + (on ? '到站提醒已开' : '到站提醒') + '</span></button>' +
-    '<button type="button" class="btn primary" id="' + (going ? 'resume' : 'navigate') + '">' + icon('navigation') + '<span>' + (going ? '继续导航' : '开始导航') + '</span></button>';
+    '<button type="button" class="btn ' + (on ? 'on' : 'secondary') + '" id="remind">' + icon(on ? 'check' : 'bell') + '<span>' + (on ? tx('button', '到站提醒已开') : tr('到站提醒')) + '</span></button>' +
+    '<button type="button" class="btn primary" id="' + (going ? 'resume' : 'navigate') + '">' + icon('navigation') + '<span>' + tr(going ? '继续导航' : '开始导航') + '</span></button>';
   if (box && box.dataset.html !== html) {
     box.innerHTML = html;
     box.dataset.html = html;
@@ -3547,19 +3604,20 @@ function paintPlanLive(): void {
 /** A ride on the details page: when it comes (live where AT has it) and a link to follow it on the line page. */
 function rideLive(l: RideLeg): string {
   const x = rideNow(l);
-  const verb = verbAt(l, x);
+  const origin = originAt(l, x);
   const st = (cls: string, lead: string, text: string) => '<span class="lg-st' + cls + '">' + lead + '<span>' + text + '</span></span>';
-  if (!x) return st('', icon('clock'), clock(l.dep) + ' ' + verb + ' · 按时刻表');
-  const link = '<a class="lg-open" href="' + urlOf({ v: 'trip', trip: x.t.trip, seq: x.t.stops[x.board].seq, dest: x.t.stops[x.dest].seq }) + '">看车在哪' + icon('chevron-right') + '</a>';
-  if (x.t.cancelled) return st(' off', '', '这一班已取消');
-  if (x.p.live && x.p.started && x.p.at > x.board + 0.02) return st(' off', '', '已开走') + link;
+  const timed = (ms: number) => tr(origin ? '{time} 发车' : '{time} 到站', { time: clock(ms) }) + ' · ' + tr('按时刻表');
+  if (!x) return st('', icon('clock'), timed(l.dep));
+  const link = '<a class="lg-open" href="' + urlOf({ v: 'trip', trip: x.t.trip, seq: x.t.stops[x.board].seq, dest: x.t.stops[x.dest].seq }) + '">' + tr('看车在哪') + icon('chevron-right') + '</a>';
+  if (x.t.cancelled) return st(' off', '', tr('这一班已取消'));
+  if (x.p.live && x.p.started && x.p.at > x.board + 0.02) return st(' off', '', tr('已开走')) + link;
   const when = eta(x.t, x.p, x.board, x.now);
   if (x.p.live) {
-    if (x.board > 0 && x.p.reached >= x.board) return st(' on', '<i class="live"></i>', '已到站') + link;
+    if (x.board > 0 && x.p.reached >= x.board) return st(' on', '<i class="live"></i>', tr('已到站')) + link;
     const m = Math.round((when - x.now) / MINUTE);
-    return st(' on', '<i class="live"></i>', m <= 0 ? '即将' + verb : m + ' 分钟后' + verb) + link;
+    return st(' on', '<i class="live"></i>', m <= 0 ? tr(origin ? '即将发车' : '即将到站') : tr(origin ? '{n} 分钟后发车' : '{n} 分钟后到站', { n: m })) + link;
   }
-  return st('', icon('clock'), clock(when) + ' ' + verb + ' · 按时刻表') + link;
+  return st('', icon('clock'), timed(when)) + link;
 }
 
 async function remindFirstRide(): Promise<void> {
@@ -3573,7 +3631,7 @@ async function remindFirstRide(): Promise<void> {
     watch.arrive = false;
     if (watch.getoff) saveWatch();
     else endWatch();
-    toast('已关闭到站提醒');
+    toast(tr('已关闭到站提醒'));
     paintPlanLive();
     return;
   }
@@ -3581,7 +3639,7 @@ async function remindFirstRide(): Promise<void> {
   const e = trips.get(r.trip);
   const idx = e ? boardAndDest(e.data.stops, r.from.id, r.to.id) : null;
   if (!e || !idx) {
-    toast('暂时取不到这班车的数据');
+    toast(tr('暂时取不到这班车的数据'));
     return;
   }
   const w = adopt(e.data, e.data.stops[idx[0]].seq).w;
@@ -3591,7 +3649,7 @@ async function remindFirstRide(): Promise<void> {
   saveWatch();
   syncTicker();
   // Reminders only come while the page is open, which is easy to forget in WeChat.
-  toast((already || (idx[0] === 0 ? '发车前 2 分钟提醒你' : '到站前 ' + settings.arrive + ' 站提醒你')) + '，请保持本页打开');
+  toast(tr('{x}，请保持本页打开', { x: already || (idx[0] === 0 ? tr('发车前 2 分钟提醒你') : tr('到站前 {n} 站提醒你', { n: settings.arrive })) }));
   paintPlanLive();
   paintWatchbar();
 }
@@ -3608,7 +3666,7 @@ function startJourney(): void {
   unlockAudio();
   journey = { plan: p, from: a ? endName(a) : '', to: b ? endName(b) : '', step: 0, since: Date.now() };
   saveJourney();
-  toast('已开始导航，请保持本页打开');
+  toast(tr('已开始导航，请保持本页打开'));
   go({ v: 'journey' });
 }
 
@@ -3649,9 +3707,9 @@ function renderJourney(): void {
     go({ v: 'route' }, true);
     return;
   }
-  document.title = '导航 · ' + APP;
+  document.title = tr('导航') + ' · ' + APP;
   root.innerHTML =
-    mapBox('tall', '<button type="button" class="nav-btn float right" id="recenter" aria-label="回到我的位置">' + icon('locate-fixed') + '</button>') +
+    mapBox('tall', '<button type="button" class="nav-btn float right" id="recenter" aria-label="' + tr('回到我的位置') + '">' + icon('locate-fixed') + '</button>') +
     '<div class="dsheet jsheet"><div id="jcard"></div><ol class="jsteps" id="jsteps"></ol></div><div class="actions"><div class="actions-in" id="actions"></div></div>';
   follow = true;
   startGeo();
@@ -3780,7 +3838,7 @@ function journeyWatch(): void {
   const said = settle(w, e, 'arrive') || settle(w, e, 'getoff');
   saveWatch();
   syncTicker();
-  if (said) toast(said + '，请保持本页打开');
+  if (said) toast(tr('{x}，请保持本页打开', { x: said }));
 }
 
 function fitStep(): void {
@@ -3831,15 +3889,15 @@ function paintJourney(): void {
  */
 function journeyActions(j: Journey, s: Step): string {
   const primary = (id: string, mark: string, label: string) => '<button type="button" class="btn primary" id="' + id + '">' + icon(mark) + '<span>' + label + '</span></button>';
-  if (s.kind === 'done') return primary('jdone', 'check', '完成');
-  const end = '<button type="button" class="btn secondary" id="jend">' + icon('x') + '<span>结束导航</span></button>';
+  if (s.kind === 'done') return primary('jdone', 'check', tr('完成'));
+  const end = '<button type="button" class="btn secondary" id="jend">' + icon('x') + '<span>' + tr('结束导航') + '</span></button>';
   const l = j.plan.legs[s.leg];
   const ahead = rideAhead(j);
-  if (missedNow(j, s) || (s.kind !== 'ride' && ahead && rideNow(ahead)?.t.cancelled)) return end + primary('replan', 'route', '重新查路线');
-  if (s.kind === 'wait') return end + primary('jnext', modeIcon(l.kind === 'ride' ? l.type : 3), '我已上车');
-  if (s.kind === 'ride') return end + primary('jnext', 'circle-check', '我已下车');
+  if (missedNow(j, s) || (s.kind !== 'ride' && ahead && rideNow(ahead)?.t.cancelled)) return end + primary('replan', 'route', tr('重新查路线'));
+  if (s.kind === 'wait') return end + primary('jnext', modeIcon(l.kind === 'ride' ? l.type : 3), tr('我已上车'));
+  if (s.kind === 'ride') return end + primary('jnext', 'circle-check', tr('我已下车'));
   const next = j.plan.legs[s.leg + 1];
-  return end + (next && next.kind === 'ride' ? primary('jnext', 'map-pin', '我到站了') : primary('jnext', 'flag', '我到了'));
+  return end + (next && next.kind === 'ride' ? primary('jnext', 'map-pin', tr('我到站了')) : primary('jnext', 'flag', tr('我到了')));
 }
 
 /** The vehicle waited for has gone without the person: AT saw it leave while the phone stayed by the stop. */
@@ -3862,10 +3920,15 @@ function nextBus(l: RideLeg): string {
   const now = Date.now() + b.skew;
   const same = upcoming(b, now).filter((d) => d.route === l.route && !d.cancelled && d.trip !== l.trip && d.at > now);
   const d = same.find((x) => x.dest === l.dest) ?? same[0];
-  if (!d) return '两小时内没有下一班';
-  const verb = d.first ? '发车' : '到站';
+  if (!d) return tr('两小时内没有下一班');
   const m = Math.round((d.at - now) / MINUTE);
-  return '下一班 ' + (d.live && m < 60 ? (m <= 0 ? '即将' + verb : m + ' 分钟后' + verb) : clock(d.at) + ' ' + verb + (d.live ? '' : ' · 按时刻表'));
+  const x =
+    d.live && m < 60
+      ? m <= 0
+        ? tr(d.first ? '即将发车' : '即将到站')
+        : tr(d.first ? '{n} 分钟后发车' : '{n} 分钟后到站', { n: m })
+      : tr(d.first ? '{time} 发车' : '{time} 到站', { time: clock(d.at) }) + (d.live ? '' : ' · ' + tr('按时刻表'));
+  return tr('下一班 {x}', { x });
 }
 
 /** A skeleton for the big figure and for a line of the journey card, while AT has not answered yet. */
@@ -3877,15 +3940,17 @@ function busLine(l: RideLeg): string {
   const line = lineName(l.route, l.type);
   const x = rideNow(l);
   if (!x && tripLoading(l.trip)) return SK_LINE;
-  const verb = verbAt(l, x);
-  if (x && x.t.cancelled) return '<span class="off">' + esc(line) + '这一班已取消</span>';
+  const origin = originAt(l, x);
+  if (x && x.t.cancelled) return '<span class="off">' + esc(tr('{line}这一班已取消', { line })) + '</span>';
   if (x && x.p.live) {
-    if (x.p.started && x.p.at > x.board + 0.02) return '<span class="off">' + esc(line) + '已开走</span>';
-    if (x.board > 0 && x.p.reached >= x.board) return '<span class="on"><i class="live"></i>' + esc(line) + '已到站</span>';
+    if (x.p.started && x.p.at > x.board + 0.02) return '<span class="off">' + esc(tr('{line}已开走', { line })) + '</span>';
+    if (x.board > 0 && x.p.reached >= x.board) return '<span class="on"><i class="live"></i>' + esc(tr('{line}已到站', { line })) + '</span>';
     const m = Math.round((eta(x.t, x.p, x.board, x.now) - x.now) / MINUTE);
-    return '<span class="on"><i class="live"></i>' + esc(line) + (m <= 0 ? '即将' + verb : ' ' + m + ' 分钟后' + verb) + '</span>';
+    const said = m <= 0 ? tr(origin ? '{line}即将发车' : '{line}即将到站', { line }) : tr(origin ? '{line} {n} 分钟后发车' : '{line} {n} 分钟后到站', { line, n: m });
+    return '<span class="on"><i class="live"></i>' + esc(said) + '</span>';
   }
-  return esc(line) + ' ' + clock(x ? eta(x.t, x.p, x.board, x.now) : l.dep) + ' ' + verb + ' · 按时刻表';
+  const time = clock(x ? eta(x.t, x.p, x.board, x.now) : l.dep);
+  return esc(tr(origin ? '{line} {time} 发车' : '{line} {time} 到站', { line, time }) + ' · ' + tr('按时刻表'));
 }
 
 /**
@@ -3895,45 +3960,45 @@ function busLine(l: RideLeg): string {
  */
 function journeyCard(j: Journey, s: Step): string {
   const legs = j.plan.legs;
-  if (s.kind === 'done') return '<div class="jc"><div class="jc-k">' + icon('flag') + '到了</div><div class="jc-big">' + esc(j.to) + '</div></div>';
+  if (s.kind === 'done') return '<div class="jc"><div class="jc-k">' + icon('flag') + tr('到了') + '</div><div class="jc-big">' + esc(j.to) + '</div></div>';
   const l = legs[s.leg];
   const card = (mark: string, kind: string, title: string, ride: RideLeg | null, big: string, sub: string, sub2: string, off: boolean) =>
     '<div class="jc' + (off ? ' off' : '') + '"><div class="jc-k">' + icon(mark) + kind + '</div><div class="jc-t">' + esc(title) + '</div>' +
-    '<div class="jc-line">' + (ride ? chip(ride.route, ride.color) + '<span>往 ' + esc(ride.dest) + '</span>' : '') + '</div>' +
+    '<div class="jc-line">' + (ride ? chip(ride.route, ride.color) + '<span>' + tr('往 {dest}', { dest: esc(ride.dest) }) + '</span>' : '') + '</div>' +
     '<div class="jc-big">' + big + '</div><div class="jc-s">' + sub + '</div><div class="jc-s">' + sub2 + '</div></div>';
   if (l.kind === 'walk') {
     const next = legs[s.leg + 1];
     const ride = next && next.kind === 'ride' ? next : null;
     const left = here && Date.now() - hereAt < MINUTE ? metres(here.lat, here.lon, l.to.lat, l.to.lon) : null;
-    const big = left !== null ? '还有 ' + distance(left) : '约 ' + minutes(l.dep, l.arr) + ' 分钟';
-    const sub = ride ? busLine(ride) : '步行 ' + distance(l.metres) + ' · ' + clock(l.arr) + ' 到';
-    return card('footprints', '步行', '走到 ' + (ride ? stopLabel(ride.from) : j.to), ride, esc(big), sub, '', false);
+    const big = left !== null ? tr('还有 {d}', { d: distance(left) }) : tr('约 {n} 分钟', { n: minutes(l.dep, l.arr) });
+    const sub = ride ? busLine(ride) : tr('步行 {d}', { d: distance(l.metres) }) + ' · ' + tr('{time} 到', { time: clock(l.arr) });
+    return card('footprints', tx('step', '步行'), tr('走到 {stop}', { stop: ride ? stopLabel(ride.from) : j.to }), ride, esc(big), sub, '', false);
   }
   const x = rideNow(l);
   const loading = !x && tripLoading(l.trip);
   if (s.kind === 'wait') {
-    const verb = verbAt(l, x);
+    const origin = originAt(l, x);
     let big = SK_BIG;
     let sub = SK_LINE;
     let off = false;
     if (x && x.t.cancelled) {
-      big = '这一班已取消';
+      big = tr('这一班已取消');
       sub = '';
       off = true;
     } else if (missedNow(j, s)) {
-      big = esc(lineName(l.route, l.type)) + '已经开走了';
+      big = esc(tr('{line}已经开走了', { line: lineName(l.route, l.type) }));
       sub = nextBus(l);
       off = true;
     } else if (x) {
       const m = Math.round((eta(x.t, x.p, x.board, x.now) - x.now) / MINUTE);
-      big = x.p.live && x.board > 0 && x.p.reached >= x.board ? '已到站' : m <= 0 ? '即将' + verb : m + ' 分钟';
-      const when = clock(eta(x.t, x.p, x.board, x.now)) + ' ' + verb;
-      sub = x.p.live ? (x.p.started && x.board > x.p.reached ? '还有 ' + (x.board - x.p.reached) + ' 站 · ' : '') + when : when + ' · 按时刻表';
+      big = x.p.live && x.board > 0 && x.p.reached >= x.board ? tr('已到站') : m <= 0 ? tr(origin ? '即将发车' : '即将到站') : tr('{n} 分钟', { n: m });
+      const when = tr(origin ? '{time} 发车' : '{time} 到站', { time: clock(eta(x.t, x.p, x.board, x.now)) });
+      sub = x.p.live ? (x.p.started && x.board > x.p.reached ? tr('还有 {n} 站', { n: x.board - x.p.reached }) + ' · ' : '') + when : when + ' · ' + tr('按时刻表');
     } else if (!loading) {
-      big = clock(l.dep) + ' ' + verb;
-      sub = '按时刻表';
+      big = tr(origin ? '{time} 发车' : '{time} 到站', { time: clock(l.dep) });
+      sub = tr('按时刻表');
     }
-    return card('clock', '等车', '在 ' + stopLabel(l.from) + ' 等车', l, big, sub, '', off);
+    return card('clock', tx('step', '等车'), tr('在 {stop} 等车', { stop: stopLabel(l.from) }), l, big, sub, '', off);
   }
   // Without AT's data for this bus there is no counting stops: just when it gets there, by the timetable.
   let big = SK_BIG;
@@ -3942,33 +4007,33 @@ function journeyCard(j: Journey, s: Step): string {
   if (x) {
     const left = Math.max(0, x.dest - x.p.reached);
     const at = eta(x.t, x.p, x.dest, x.now);
-    big = left === 0 ? '已到站' : left === 1 ? '下一站下车' : '还有 ' + left + ' 站下车';
-    sub = '约 ' + minutes(x.now, at) + ' 分钟 · ' + clock(at) + ' 到' + (x.p.live ? '' : ' · 按时刻表');
+    big = left === 0 ? tr('已到站') : left === 1 ? tr('下一站下车') : tr('还有 {n} 站下车', { n: left });
+    sub = tr('约 {n} 分钟', { n: minutes(x.now, at) }) + ' · ' + tr('{time} 到', { time: clock(at) }) + (x.p.live ? '' : ' · ' + tr('按时刻表'));
     const n = left > 1 && x.p.reached + 1 < x.t.stops.length ? stopInfo(x.t.stops[x.p.reached + 1].id) : null;
-    next = n ? esc('下一站 ' + n.name + (n.gloss ? ' · ' + n.gloss : '')) : '';
+    next = n ? esc(tr('下一站 {stop}', { stop: n.name + (n.gloss ? ' · ' + n.gloss : '') })) : '';
   } else if (!loading) {
-    big = clock(l.arr) + ' 到';
-    sub = '按时刻表';
+    big = tr('{time} 到', { time: clock(l.arr) });
+    sub = tr('按时刻表');
   }
-  return card(modeIcon(l.type), '乘车', '在 ' + stopLabel(l.to) + ' 下车', l, big, sub, next, false);
+  return card(modeIcon(l.type), tx('step', '乘车'), tr('在 {stop} 下车', { stop: stopLabel(l.to) }), l, big, sub, next, false);
 }
 
 /** The steps of the route as a list to read; the bar below moves them on. */
 function stepRow(j: Journey, s: Step, i: number): string {
   const cls = i < j.step ? ' past' : i === j.step ? ' on' : '';
   let mark = 'flag';
-  let label = '到达 ' + j.to;
+  let label = tr('到达 {place}', { place: j.to });
   if (s.kind !== 'done') {
     const l = j.plan.legs[s.leg];
     if (l.kind === 'walk') {
       mark = 'footprints';
-      label = '步行 ' + distance(l.metres);
+      label = tr('步行 {d}', { d: distance(l.metres) });
     } else if (s.kind === 'wait') {
       mark = 'clock';
-      label = '在 ' + stopLabel(l.from) + ' 等 ' + lineName(l.route, l.type);
+      label = tr('在 {stop} 等 {line}', { stop: stopLabel(l.from), line: lineName(l.route, l.type) });
     } else {
       mark = modeIcon(l.type);
-      label = '坐 ' + (l.stops.length + 1) + ' 站，在 ' + l.to.name + ' 下车';
+      label = tr('坐 {n} 站，在 {stop} 下车', { n: l.stops.length + 1, stop: l.to.name });
     }
   }
   return '<li class="js' + cls + '">' + icon(i < j.step ? 'check' : mark) + '<span>' + esc(label) + '</span></li>';
@@ -3976,19 +4041,22 @@ function stepRow(j: Journey, s: Step, i: number): string {
 
 function journeyLine(j: Journey): string {
   const s = stepNow(j);
-  if (s.kind === 'done') return '已到 ' + j.to;
+  if (s.kind === 'done') return tr('已到 {stop}', { stop: j.to });
   const l = j.plan.legs[s.leg];
+  const going = tr('导航中') + ' · ';
   if (l.kind === 'walk') {
     const next = j.plan.legs[s.leg + 1];
-    return '导航中 · 走到 ' + (next && next.kind === 'ride' ? stopLabel(next.from) : j.to);
+    return going + tr('走到 {stop}', { stop: next && next.kind === 'ride' ? stopLabel(next.from) : j.to });
   }
   const x = rideNow(l);
   if (s.kind === 'wait') {
-    if (missedNow(j, s)) return '导航中 · ' + lineName(l.route, l.type) + '已经开走了';
+    const line = lineName(l.route, l.type);
+    if (missedNow(j, s)) return going + tr('{line}已经开走了', { line });
     const m = x ? Math.round((eta(x.t, x.p, x.board, x.now) - x.now) / MINUTE) : null;
-    return '导航中 · 等 ' + lineName(l.route, l.type) + (m !== null && x?.p.live ? (m <= 0 ? ' · 即将' + verbAt(l, x) : ' · ' + m + ' 分钟') : '');
+    const when = m !== null && x?.p.live ? ' · ' + (m <= 0 ? tr(originAt(l, x) ? '即将发车' : '即将到站') : tr('{n} 分钟', { n: m })) : '';
+    return going + tr('等 {line}', { line }) + when;
   }
-  return '导航中 · 还有 ' + (x ? Math.max(0, x.dest - x.p.reached) : l.stops.length + 1) + ' 站下车';
+  return going + tr('还有 {n} 站下车', { n: x ? Math.max(0, x.dest - x.p.reached) : l.stops.length + 1 });
 }
 
 function jumpStep(i: number): void {
@@ -4032,7 +4100,7 @@ function replan(): void {
   const j = journey;
   if (!j) return;
   const last = j.plan.legs[j.plan.legs.length - 1];
-  const to: Spot = { name: j.to || '终点', sub: '', lat: last.to.lat, lon: last.to.lon };
+  const to: Spot = { name: j.to || tr('终点'), sub: '', lat: last.to.lat, lon: last.to.lon };
   endJourney();
   form = { from: 'here', to };
   saveForm();
@@ -4044,16 +4112,16 @@ function replan(): void {
 function stepper(key: 'arrive' | 'getoff'): string {
   const v = settings[key];
   return (
-    '<span class="stepper"><button type="button" data-step="' + key + '" data-d="-1" aria-label="少一站"' + (v <= 1 ? ' disabled' : '') + '>' + icon('minus') + '</button>' +
-    '<button type="button" data-step="' + key + '" data-d="1" aria-label="多一站"' + (v >= LIMITS[key] ? ' disabled' : '') + '>' + icon('plus') + '</button></span>'
+    '<span class="stepper"><button type="button" data-step="' + key + '" data-d="-1" aria-label="' + tr('少一站') + '"' + (v <= 1 ? ' disabled' : '') + '>' + icon('minus') + '</button>' +
+    '<button type="button" data-step="' + key + '" data-d="1" aria-label="' + tr('多一站') + '"' + (v >= LIMITS[key] ? ' disabled' : '') + '>' + icon('plus') + '</button></span>'
   );
 }
 
 /** How early a reminder comes: 到站提醒 or 下车提醒, "提前 N 站" under it, and the stepper at the end of the row. */
 function leadItem(key: 'arrive' | 'getoff'): string {
   return (
-    '<div class="item" data-lead="' + key + '">' + icon(key === 'arrive' ? 'bell' : 'bell-ring') + '<span class="t">' + (key === 'arrive' ? '到站提醒' : '下车提醒') +
-    '<small>提前 ' + settings[key] + ' 站</small></span>' + stepper(key) + '</div>'
+    '<div class="item" data-lead="' + key + '">' + icon(key === 'arrive' ? 'bell' : 'bell-ring') + '<span class="t">' + tr(key === 'arrive' ? '到站提醒' : '下车提醒') +
+    '<small>' + tr('提前 {n} 站', { n: settings[key] }) + '</small></span>' + stepper(key) + '</div>'
   );
 }
 
@@ -4072,30 +4140,76 @@ function source(href: string, name: string, what: string, mark: string): string 
   );
 }
 
+/** The languages offered, each named in itself, so anyone can find their own. */
+const LANGS: Array<[LangChoice, string]> = [
+  ['auto', ''],
+  ['zh', '简体中文'], // zh only: each language named in itself
+  ['en', 'English'],
+];
+const LOOKS: Array<[Look, string]> = [
+  ['auto', '跟随系统'],
+  ['light', '浅色'],
+  ['dark', '深色'],
+];
+
+function langName(c: LangChoice): string {
+  return c === 'auto' ? tr('跟随系统') : (LANGS.find((x) => x[0] === c)?.[1] ?? '');
+}
+
+function lookName(c: Look): string {
+  return tr(LOOKS.find((x) => x[0] === c)?.[1] ?? '跟随系统');
+}
+
+/** A row of 我的 that opens a choice, with the one chosen at the end. */
+function choiceItem(id: string, mark: string, label: string, value: string): string {
+  return (
+    '<button type="button" class="item" id="' + id + '">' + icon(mark) + '<span class="t">' + label + '</span><span class="v">' + esc(value) + '</span>' +
+    icon('chevron-right', 'chev') + '</button>'
+  );
+}
+
+function openChoices(title: string, attr: string, list: Array<[string, string]>, current: string): void {
+  openSheet(
+    title,
+    '<div class="sheet-list">' +
+      list
+        .map(
+          (x) =>
+            '<button type="button" class="item pickone" ' + attr + '="' + x[0] + '" aria-pressed="' + (x[0] === current) + '"><span class="t">' + esc(x[1]) + '</span>' +
+            (x[0] === current ? icon('check', 'chev') : '') + '</button>',
+        )
+        .join('') +
+      '</div>',
+  );
+}
+
 function renderMe(): void {
-  document.title = '我的 · ' + APP;
+  document.title = tr('我的') + ' · ' + APP;
   root.innerHTML =
-    '<header class="nav plain"><div class="nav-in"><h1 class="ttl">我的</h1></div></header><div class="page">' +
-    '<div class="gt">常用地址</div><div class="card" id="saved">' + savedItems() + '</div>' +
-    '<div class="gt">提醒</div><div class="card">' + leadItem('arrive') + leadItem('getoff') + toggle('sound', '提示音', 'volume-2') +
+    '<header class="nav plain"><div class="nav-in"><h1 class="ttl">' + tr('我的') + '</h1></div></header><div class="page">' +
+    '<div class="gt">' + tr('常用地址') + '</div><div class="card" id="saved">' + savedItems() + '</div>' +
+    '<div class="gt">' + tr('提醒') + '</div><div class="card">' + leadItem('arrive') + leadItem('getoff') + toggle('sound', tr('提示音'), 'volume-2') +
     // A phone that cannot vibrate (an iPhone) has no switch for it.
-    (typeof navigator.vibrate === 'function' ? toggle('vibrate', '震动', 'vibrate') : '') +
-    '</div><p class="gnote">提醒时请保持本页打开，锁屏后不会提醒</p>' +
-    '<div class="gt">显示</div><div class="card">' + toggle('big', '大字模式', 'type') + '</div>' +
-    '<div class="gt">关于</div><div class="card">' +
-    '<button type="button" class="item" id="about">' + icon('info') + '<span class="t">数据来源</span><span class="v">AT、Transitous、OSM</span>' + icon('chevron-right', 'chev') + '</button>' +
-    '<a class="item" href="' + SOURCE + '" target="_blank" rel="noopener">' + icon('code') + '<span class="t">源代码</span><span class="v">GitHub</span>' + icon('external-link', 'chev') + '</a>' +
-    '<a class="item" href="mailto:' + CONTACT + '">' + icon('mail') + '<span class="t">联系</span><span class="v">' + CONTACT + '</span></a>' +
-    '</div><p class="gnote">非官方网站</p></div>';
+    (typeof navigator.vibrate === 'function' ? toggle('vibrate', tr('震动'), 'vibrate') : '') +
+    '</div><p class="gnote">' + tr('提醒时请保持本页打开，锁屏后不会提醒') + '</p>' +
+    '<div class="gt">' + tr('显示') + '</div><div class="card">' +
+    choiceItem('lang', 'languages', tr('语言'), langName(langChoice())) +
+    choiceItem('look', 'sun-moon', tr('外观'), lookName(lookChoice())) +
+    toggle('big', tr('大字模式'), 'type') + '</div>' +
+    '<div class="gt">' + tr('关于') + '</div><div class="card">' +
+    '<button type="button" class="item" id="about">' + icon('info') + '<span class="t">' + tr('数据来源') + '</span><span class="v">' + list(['AT', 'Transitous', 'OSM']) + '</span>' + icon('chevron-right', 'chev') + '</button>' +
+    '<a class="item" href="' + SOURCE + '" target="_blank" rel="noopener">' + icon('code') + '<span class="t">' + tr('源代码') + '</span><span class="v">GitHub</span>' + icon('external-link', 'chev') + '</a>' +
+    '<a class="item" href="mailto:' + CONTACT + '">' + icon('mail') + '<span class="t">' + tr('联系') + '</span><span class="v">' + CONTACT + '</span></a>' +
+    '</div><p class="gnote">' + tr('非官方网站') + '</p></div>';
 }
 
 function savedItems(): string {
   const rows = loadSaved().map(
     (s, i) =>
-      '<button type="button" class="item" data-edit="' + i + '">' + icon(iconOf(s.label)) + '<span class="t">' + esc(s.label) + '<small>' + esc(s.label === s.name ? s.sub || s.name : s.name) + '</small></span>' +
+      '<button type="button" class="item" data-edit="' + i + '">' + icon(iconOf(s.label)) + '<span class="t">' + esc(labelText(s.label)) + '<small>' + esc(s.label === s.name ? s.sub || s.name : s.name) + '</small></span>' +
       icon('chevron-right', 'chev') + '</button>',
   );
-  rows.push('<button type="button" class="item action" id="add-saved">' + icon('plus') + '<span class="t">添加地址</span></button>');
+  rows.push('<button type="button" class="item action" id="add-saved">' + icon('plus') + '<span class="t">' + tr('添加地址') + '</span></button>');
   return rows.join('');
 }
 
@@ -4103,26 +4217,26 @@ function openAddSaved(): void {
   const saved = loadSaved();
   const rows = LABELS.map(
     (pair) =>
-      '<button type="button" class="item" data-label="' + pair[0] + '">' + icon(pair[1]) + '<span class="t">' + pair[0] + '</span>' +
-      (saved.some((s) => s.label === pair[0]) ? '<span class="v">已设置</span>' : '') + icon('chevron-right', 'chev') + '</button>',
+      '<button type="button" class="item" data-label="' + pair[0] + '">' + icon(pair[1]) + '<span class="t">' + labelText(pair[0]) + '</span>' +
+      (saved.some((s) => s.label === pair[0]) ? '<span class="v">' + tr('已设置') + '</span>' : '') + icon('chevron-right', 'chev') + '</button>',
   );
-  rows.push('<button type="button" class="item" data-label="">' + icon('map-pin') + '<span class="t">其他地点</span>' + icon('chevron-right', 'chev') + '</button>');
-  openSheet('添加常用地址', '<div class="sheet-list">' + rows.join('') + '</div>');
+  rows.push('<button type="button" class="item" data-label="">' + icon('map-pin') + '<span class="t">' + tr('其他地点') + '</span>' + icon('chevron-right', 'chev') + '</button>');
+  openSheet(tr('添加常用地址'), '<div class="sheet-list">' + rows.join('') + '</div>');
 }
 
 /** 管理 on 查路线: the kept places to change or add to, in a sheet over the page. */
 function openManage(): void {
-  openSheet('常用地址', '<div class="sheet-list">' + savedItems() + '</div>');
+  openSheet(tr('常用地址'), '<div class="sheet-list">' + savedItems() + '</div>');
 }
 
 function openSaved(i: number): void {
   const s = loadSaved()[i];
   if (!s) return;
   openSheet(
-    s.label,
+    labelText(s.label),
     '<div class="sheet-list"><div class="item">' + icon(iconOf(s.label)) + '<span class="t">' + esc(s.name) + (s.sub ? '<small>' + esc(s.sub) + '</small>' : '') + '</span></div>' +
-      '<button type="button" class="item" data-label="' + esc(s.label) + '">' + icon('pencil') + '<span class="t">更换地址</span>' + icon('chevron-right', 'chev') + '</button>' +
-      '<button type="button" class="item danger" data-unsave="' + i + '">' + icon('trash-2') + '<span class="t">删除</span></button></div>',
+      '<button type="button" class="item" data-label="' + esc(s.label) + '">' + icon('pencil') + '<span class="t">' + tr('更换地址') + '</span>' + icon('chevron-right', 'chev') + '</button>' +
+      '<button type="button" class="item danger" data-unsave="' + i + '">' + icon('trash-2') + '<span class="t">' + tr('删除') + '</span></button></div>',
   );
 }
 
@@ -4132,7 +4246,7 @@ function removeSaved(i: number): void {
   list.splice(i, 1);
   storeSaved(list);
   closeSheet();
-  toast('已删除');
+  toast(tr('已删除'));
   const box = document.getElementById('saved');
   if (box) box.innerHTML = savedItems();
   if (view.v === 'route') paintRouteLists();
@@ -4141,14 +4255,14 @@ function removeSaved(i: number): void {
 function openAbout(): void {
   // The only place the sources are named now that the pages carry no credit line, so their licences are here too.
   openSheet(
-    '数据来源',
+    tr('数据来源'),
     '<div class="sheet-list">' +
-      source('https://at.govt.nz', 'Auckland Transport', '公交、火车和渡轮 · CC BY 4.0', 'bus-front') +
-      source('https://transitous.org/sources/', 'Transitous', '查路线', 'route') +
-      source('https://www.openstreetmap.org/copyright', 'OpenStreetMap', '地图和步行路线 · ODbL', 'map') +
-      source('https://openfreemap.org', 'OpenFreeMap', '地图图层', 'map-pinned') +
-      source('https://open-meteo.com', 'Open-Meteo', '天气 · CC BY 4.0', 'cloud-sun') +
-      source('https://www.deepl.com', 'DeepL', '通知翻译', 'megaphone') +
+      source('https://at.govt.nz', 'Auckland Transport', tr('公交、火车和渡轮') + ' · CC BY 4.0', 'bus-front') +
+      source('https://transitous.org/sources/', 'Transitous', tr('查路线'), 'route') +
+      source('https://www.openstreetmap.org/copyright', 'OpenStreetMap', tr('地图和步行路线') + ' · ODbL', 'map') +
+      source('https://openfreemap.org', 'OpenFreeMap', tr('地图图层'), 'map-pinned') +
+      source('https://open-meteo.com', 'Open-Meteo', tr('天气') + ' · CC BY 4.0', 'cloud-sun') +
+      source('https://www.deepl.com', 'DeepL', tr('通知翻译'), 'megaphone') +
       '</div>',
   );
 }
@@ -4160,7 +4274,7 @@ function step(key: 'arrive' | 'getoff', d: number): void {
   // Changed in place, so the button tapped keeps its focus.
   for (const row of Array.from(document.querySelectorAll<HTMLElement>('[data-lead="' + key + '"]'))) {
     const small = row.querySelector('small');
-    if (small) small.textContent = '提前 ' + v + ' 站';
+    if (small) small.textContent = tr('提前 {n} 站', { n: v });
     const buttons = row.querySelectorAll<HTMLButtonElement>('.stepper button');
     if (buttons.length === 2) {
       buttons[0].disabled = v <= 1;
@@ -4207,7 +4321,7 @@ function closeSheet(now = false): void {
 function editBody(): string {
   return (
     leadItem('getoff') +
-    '<div class="sheet-foot"><button type="button" class="btn secondary" id="getoff-off">' + icon('bell-off') + '<span>关闭下车提醒</span></button></div>'
+    '<div class="sheet-foot"><button type="button" class="btn secondary" id="getoff-off">' + icon('bell-off') + '<span>' + tr('关闭下车提醒') + '</span></button></div>'
   );
 }
 
@@ -4286,12 +4400,34 @@ function routeClick(target: Element): boolean {
     removeSaved(Number(unsave.dataset.unsave));
     return true;
   }
+  const langPick = target.closest<HTMLElement>('[data-lang]');
+  if (langPick) {
+    const c = (langPick.dataset.lang ?? 'auto') as LangChoice;
+    closeSheet();
+    // Reloaded in the new language; the same choice again changes nothing.
+    if (c !== langChoice()) {
+      saveLang(c);
+      location.reload();
+    }
+    return true;
+  }
+  const lookPick = target.closest<HTMLElement>('[data-look]');
+  if (lookPick) {
+    saveLook((lookPick.dataset.look ?? 'auto') as Look);
+    applyLook();
+    closeSheet();
+    // The page takes the new colours by itself; the bar colours and a map are drawn again.
+    render(view);
+    return true;
+  }
   const id = target.closest<HTMLElement>('[id]')?.id ?? '';
   if (id === 'swap') swapEnds();
   else if (id === 'go-plans') {
     const to = form.to;
     if (to) go({ v: 'plans', from: endKey(form.from), to: endKey(to) });
   } else if (id === 'manage-saved') openManage();
+  else if (id === 'lang') openChoices(tr('语言'), 'data-lang', LANGS.map((x) => [x[0], langName(x[0])]), langChoice());
+  else if (id === 'look') openChoices(tr('外观'), 'data-look', LOOKS.map((x) => [x[0], tr(x[1])]), lookChoice());
   else if (id === 'remind') void remindFirstRide();
   else if (id === 'navigate') startJourney();
   else if (id === 'resume') go({ v: 'journey' });
@@ -4371,7 +4507,7 @@ document.addEventListener('click', (e) => {
     const box = original.nextElementSibling as HTMLElement | null;
     if (box) {
       box.hidden = !box.hidden;
-      original.textContent = box.hidden ? '英文原文' : '收起原文';
+      original.textContent = tr(box.hidden ? '英文原文' : '收起原文');
     }
     return;
   }
@@ -4379,7 +4515,7 @@ document.addEventListener('click', (e) => {
   else if (target.closest('[data-locate]')) locate(false);
   else if (target.closest('#arrive')) toggleArrive();
   else if (target.closest('#pick')) openPick();
-  else if (target.closest('#edit')) openSheet('下车提醒', editBody());
+  else if (target.closest('#edit')) openSheet(tr('下车提醒'), editBody());
   else if (target.closest('#getoff-on')) {
     if (tripPage && tripPage.dest !== null) pickDest(tripPage.dest);
   } else if (target.closest('#getoff-off')) getoffOff();
@@ -4435,11 +4571,24 @@ document.addEventListener('visibilitychange', () => {
   tick();
 });
 
+/** The parts of the page written in index.html, in the page's language. */
+function wordShell(): void {
+  document.documentElement.lang = locale();
+  const tabs: Record<string, string> = { home: tr('实时公交'), route: tr('查路线'), me: tr('我的') };
+  for (const tab of Array.from(tabbar.querySelectorAll<HTMLElement>('.tab'))) {
+    const label = tab.querySelector('span');
+    if (label) label.textContent = tabs[tab.dataset.tab ?? ''] ?? label.textContent;
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-close-label]'))) el.setAttribute('aria-label', tr('关闭'));
+}
+
 async function boot(): Promise<void> {
+  applyLook();
+  wordShell();
   document.documentElement.classList.toggle('big', settings.big);
   render(parse(location.pathname));
   if (await loadStops()) afterStops();
-  else toast('站点数据没有加载成功，请稍后刷新');
+  else toast(tr('站点数据没有加载成功，请稍后刷新'));
   if (watch && !trips.has(watch.trip)) void refreshTrip(watch.trip, false);
 }
 

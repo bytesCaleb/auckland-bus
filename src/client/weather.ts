@@ -1,4 +1,6 @@
-// Open-Meteo's weather codes (WMO) in Chinese, with a Lucide icon for each.
+// Open-Meteo's weather codes (WMO) in the page's language, with a Lucide icon for each.
+
+import { t } from './i18n';
 
 export interface Sky {
   text: string;
@@ -6,7 +8,7 @@ export interface Sky {
 }
 
 export function sky(code: number, day: boolean): Sky {
-  const pick = (text: string, sun: string, moon = sun): Sky => ({ text, icon: day ? sun : moon });
+  const pick = (text: string, sun: string, moon = sun): Sky => ({ text: text && t(text), icon: day ? sun : moon });
   if (code === 0) return pick('晴', 'sun', 'moon');
   if (code === 1) return pick('晴', 'cloud-sun', 'cloud-moon');
   if (code === 2) return pick('多云', 'cloud-sun', 'cloud-moon');

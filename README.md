@@ -1,12 +1,17 @@
 # Auckland bus
 
-A Chinese page for Auckland Transport's buses, trains and ferries, at https://bus.sawdustmath.com: the weather and
-stops nearby with their next departures, stop search in English, by sign number or by Chinese place name, the notices
-about a stop (closures, moved stops, detours) translated into Chinese, and for any departure a line page that shows the
-vehicle moving stop by stop, with reminders when it is a few stops from your stop and before the stop where you get
-off. Route search finds the way between two places in the Auckland region on AT's services, shows it on a map, and
-can follow it step by step: walk to the stop, wait, ride, and the reminders for each bus along the way. It runs on
-Cloudflare's free plan.
+A page in Chinese and English for Auckland Transport's buses, trains and ferries, at https://bus.sawdustmath.com: the
+weather and stops nearby with their next departures, stop search in English, by sign number or by Chinese place name,
+the notices about a stop (closures, moved stops, detours), translated into Chinese for the Chinese page, and for any
+departure a line page that shows the vehicle moving stop by stop, with reminders when it is a few stops from your stop
+and before the stop where you get off. Route search finds the way between two places in the Auckland region on AT's
+services, shows it on a map, and can follow it step by step: walk to the stop, wait, ride, and the reminders for each
+bus along the way. It runs on Cloudflare's free plan.
+
+The page takes its language from WeChat's own setting, else the phone's: Chinese for any Chinese, English for
+anything else. 我的 → 语言 (Me → Language) sets it by hand, and 我的 → 外观 (Me → Appearance) chooses light or dark
+instead of following the phone. The English page leaves out the Chinese place names and shows AT's notices as AT
+wrote them.
 
 - `src/worker/`: the API. `/api/stops` passes AT's stop list straight through (cached 12 hours at the edge; parsing
   it there would overrun the free plan's CPU time, so the phone does). `/api/departures?code=&id=` merges the stop's
@@ -17,15 +22,17 @@ Cloudflare's free plan.
   for the same lines once, shared for five minutes. Each notice goes through DeepL once, a line at a time with street
   and stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
   between two points in the region and keeps only those on AT's services, shared at the edge for a minute;
-  `/api/places?q=` finds addresses and places by name through Transitous, in Chinese where OpenStreetMap has it,
-  kept a day. Requests to Transitous name the app and a contact address, as its usage policy asks.
+  `/api/places?q=&lang=` finds addresses and places by name through Transitous, in Chinese (or with `lang=en`, in
+  English) where OpenStreetMap has it, kept a day. Requests to Transitous name the app and a contact address, as its
+  usage policy asks.
 - `src/client/`: the page, plain TypeScript, built by `scripts/build.mjs` into `public/` (not in git) with the
-  Lucide icons inlined. `trip.ts` works out where a vehicle is between AT's reports and which reminders are due;
-  `plan.ts` orders routes, decodes their paths and breaks one into steps; `map.ts` draws a route with MapLibre on
-  OpenFreeMap's tiles, loaded only on the route pages (a phone without WebGL 2 goes without the map); `weather.ts`
-  names Open-Meteo's weather codes in Chinese. The phone fetches the weather from Open-Meteo itself, for a spot
-  rounded to about a kilometre. Reminders only work while the page is open; it asks the phone to keep the screen on
-  while one is set.
+  Lucide icons inlined. The page's words are written in Chinese in the code; `i18n.ts` picks the language and the
+  look, and looks each text up in `en.ts` for the English page (`npm run check` fails if a text has no English).
+  `trip.ts` works out where a vehicle is between AT's reports and which reminders are due; `plan.ts` orders routes,
+  decodes their paths and breaks one into steps; `map.ts` draws a route with MapLibre on OpenFreeMap's tiles, loaded
+  only on the route pages (a phone without WebGL 2 goes without the map); `weather.ts` names Open-Meteo's weather
+  codes. The phone fetches the weather from Open-Meteo itself, for a spot rounded to about a kilometre. Reminders only
+  work while the page is open; it asks the phone to keep the screen on while one is set.
 - Without a position (refused, slow, or not asked for yet, as often in WeChat) the home page and the notices show the
   stops near the phone's last known position, kept on the phone for 30 days, else the stops looked at last, else a
   few popular places (the notices page: the notices for the whole region); route search offers the last position as
@@ -72,7 +79,8 @@ remembers (recent stops, saved places, settings, its last position) stays in tha
 - MapLibre GL JS (BSD-3-Clause) and Lucide icons (ISC).
 - Test fixtures: Auckland Transport data (CC BY 4.0) and one Transitous answer.
 
-All of them are credited in the app as well, under 我的 → 数据来源, and the map carries its own attribution.
+All of them are credited in the app as well, under 我的 → 数据来源 (Me → Data sources), and the map carries its own
+attribution.
 
 ## Licence
 

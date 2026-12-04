@@ -1,7 +1,7 @@
 // Offline checks: no network, no Cloudflare. Run with npm run check.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { POPULAR, build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
 import placesData from '../src/client/places.json';
 import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
@@ -13,6 +13,8 @@ import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/
 import { due, eta, finished, progress, span, staleness, stripRows, type Progress, type Row, type TripData } from '../src/client/trip';
 import { boardAndDest, choices, cost, decodeLine, inAuckland, oneFirst, ordered, ridden, rides, samePlan, stepsOf, type Plan } from '../src/client/plan';
 import { sky } from '../src/client/weather';
+import { EN } from '../src/client/en';
+import { fill, phoneLang, setLang } from '../src/client/i18n';
 
 let failed = 0;
 function check(name: string, fn: () => void): void {
@@ -583,6 +585,79 @@ check('route paths, steps to follow, and where a ride gets on and off', () => {
   assert.equal(boardAndDest(loop, 'd', 'a'), null);
 });
 
+
+// ---- the page in English
+
+/** Every Chinese text of the page as the code writes it: in quotes, or "context|text" for tx; a line saying "zh only" is left out. */
+function pageTexts(): Set<string> {
+  const keys = new Set<string>();
+  for (const f of readdirSync('src/client').filter((f) => f.endsWith('.ts') && f !== 'i18n.ts' && f !== 'en.ts')) {
+    const src = readFileSync('src/client/' + f, 'utf8')
+      .split('\n')
+      .filter((l) => !l.includes('zh only') && !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join('\n')
+      .replace(/ \/\/ .*$/gm, '')
+      .replace(/\btx\('([^']+)', '((?:[^'\\]|\\.)*)'/g, (all: string, ctx: string, zh: string) => {
+        keys.add(ctx + '|' + zh);
+        return '';
+      });
+    for (const m of src.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)) if (/[\u3400-\u9fff]/.test(m[1])) keys.add(m[1]);
+  }
+  return keys;
+}
+
+const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort().join(',');
+
+check('every Chinese text of the page has its English, with the same placeholders, and no English is left over', () => {
+  const texts = pageTexts();
+  assert.ok(texts.size > 300, 'texts found: ' + texts.size);
+  assert.deepEqual([...texts].filter((k) => !(k in EN)), []);
+  assert.deepEqual(Object.keys(EN).filter((k) => !texts.has(k)), []);
+  assert.deepEqual(Object.entries(EN).filter(([k, v]) => holes(k.split('|').pop() ?? '') !== holes(v)).map((e) => e[0]), []);
+  assert.deepEqual(Object.entries(EN).filter(([, v]) => /[\u3400-\u9fff]/.test(v)).map((e) => e[0]), []);
+});
+
+check('placeholders, English plurals, and the phone language (WeChat first)', () => {
+  assert.equal(fill('{n} {n:stop|stops} away', { n: 1 }), '1 stop away');
+  assert.equal(fill('{n} {n:stop|stops} away', { n: 3 }), '3 stops away');
+  assert.equal(fill('还有 {n} 站', { n: 2 }), '还有 2 站');
+  assert.equal(phoneLang('Mozilla/5.0 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN', ['en-NZ']), 'zh');
+  assert.equal(phoneLang('Mozilla/5.0 MicroMessenger/8.0.50 Language/en', ['zh-CN']), 'en');
+  assert.equal(phoneLang('Mozilla/5.0 Safari', ['zh-Hant-TW', 'en']), 'zh');
+  assert.equal(phoneLang('Mozilla/5.0 Safari', ['ko-KR', 'zh-CN']), 'en');
+  assert.equal(phoneLang('Mozilla/5.0 Safari', []), 'en');
+});
+
+check('notice kinds and gists in English', () => {
+  const n = (title: string, effect: string, lines: Array<{ route: string; type: number }> = []) => ({
+    effect,
+    en: { title, text: '' },
+    zh: null,
+    lines: lines.map((l) => ({ ...l, color: null })),
+  });
+  setLang('en');
+  try {
+    assert.equal(noticeKind(n('Detour: Route 70 - Pakuranga Road', 'DETOUR')), 'Detour');
+    assert.equal(gist(n('Stops moved: Routes 35, 351', 'STOP_MOVED', [{ route: '35', type: 3 }, { route: '351', type: 3 }])), '35, 351: Stop moved');
+    assert.equal(gist(n('Station closed - Henderson Station', 'MODIFIED_SERVICE', [{ route: 'E-W', type: 2 }])), 'E-W line: Station closed');
+    assert.equal(sky(2, true).text, 'Partly cloudy');
+  } finally {
+    setLang('zh');
+  }
+});
+
+check('外观 set to 深色 uses the same colours as a phone set to dark', () => {
+  const css = readFileSync('src/client/style.css', 'utf8');
+  const block = (head: string) => {
+    const at = css.indexOf(head);
+    assert.ok(at >= 0, head);
+    const body = css.slice(at + head.length, css.indexOf('}', at));
+    return body.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('--')).join('\n');
+  };
+  const phone = block(':root:not([data-theme="light"]) {');
+  assert.ok(phone.length > 200);
+  assert.equal(block(':root[data-theme="dark"] {'), phone);
+});
 
 if (failed) {
   console.log(failed + ' failed');

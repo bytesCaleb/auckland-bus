@@ -10,6 +10,7 @@
 <title>奥克兰公交到站</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script>try{var k=localStorage.getItem('akl-bus-look');if(k==='light'||k==='dark')document.documentElement.dataset.theme=k}catch(e){}</script>
 <meta name="maplibre" content="{{maplibre}}">
 <link rel="stylesheet" href="/assets/{{css}}">
 </head>
@@ -17,9 +18,9 @@
 {{icons}}
 <div id="view"></div>
 <div class="watchbar" id="watchbar" hidden></div>
-<nav class="tabbar" id="tabbar" hidden><div class="tabbar-in"><a class="tab" href="/" data-tab="home"><svg class="icon n" aria-hidden="true"><use href="#i-bus-front"></use></svg>实时公交</a><a class="tab" href="/r" data-tab="route"><svg class="icon n" aria-hidden="true"><use href="#i-route"></use></svg>查路线</a><a class="tab" href="/me" data-tab="me"><svg class="icon n" aria-hidden="true"><use href="#i-circle-user-round"></use></svg>我的</a></div></nav>
-<div class="banner" id="banner" role="alert" aria-hidden="true"><span class="chip" id="b-chip"></span><button type="button" class="b-main" id="b-main"><b class="bt roll" id="b-t"></b><span class="bs roll" id="b-s"></span></button><button type="button" class="b-x" id="b-x" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
-<div class="sheet-wrap" id="sheet" hidden><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><span id="sheet-title"></span><button type="button" class="nav-btn" data-close aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div><div class="sheet-body" id="sheet-body"></div></div></div>
+<nav class="tabbar" id="tabbar" hidden><div class="tabbar-in"><a class="tab" href="/" data-tab="home"><svg class="icon n" aria-hidden="true"><use href="#i-bus-front"></use></svg><span>实时公交</span></a><a class="tab" href="/r" data-tab="route"><svg class="icon n" aria-hidden="true"><use href="#i-route"></use></svg><span>查路线</span></a><a class="tab" href="/me" data-tab="me"><svg class="icon n" aria-hidden="true"><use href="#i-circle-user-round"></use></svg><span>我的</span></a></div></nav>
+<div class="banner" id="banner" role="alert" aria-hidden="true"><span class="chip" id="b-chip"></span><button type="button" class="b-main" id="b-main"><b class="bt roll" id="b-t"></b><span class="bs roll" id="b-s"></span></button><button type="button" class="b-x" id="b-x" aria-label="关闭" data-close-label><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+<div class="sheet-wrap" id="sheet" hidden><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><span id="sheet-title"></span><button type="button" class="nav-btn" data-close aria-label="关闭" data-close-label><svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg></button></div><div class="sheet-body" id="sheet-body"></div></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/assets/{{js}}" defer></script>
 </body>

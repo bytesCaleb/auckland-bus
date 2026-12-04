@@ -147,7 +147,7 @@ export function placeStops(stops: Stop[], place: Place): Stop[] {
 }
 
 /** Where many people go, offered on the home page of a phone that has not said where it is and has no stop to show. */
-export const POPULAR = ['怀特玛塔车站', '奥克兰机场', '奥克兰市医院', '北岸医院', '米德尔莫尔医院', '奥克兰大学', '新市场', '马努考'];
+export const POPULAR = ['怀特玛塔车站', '奥克兰机场', '奥克兰市医院', '北岸医院', '米德尔莫尔医院', '奥克兰大学', '新市场', '马努考']; // zh only: keys of places.json
 
 const CJK = /[\u3400-\u9fff]/;
 

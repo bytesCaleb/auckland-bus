@@ -55,8 +55,9 @@
   --tb: 24px;
 }
 
+/* Dark colours: the phone's own look, unless 外观 in 我的 says light (data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --brand-ink: #4cc7a8;
     --brand-line: #2fb594;
     --band: #0d4b40;
@@ -84,6 +85,41 @@
     --banner: #2a2c30;
     --float: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.4);
   }
+}
+
+/* 外观 set to 深色: the same colours as above, whatever the phone's look (the offline checks keep the two alike). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --brand-ink: #4cc7a8;
+  --brand-line: #2fb594;
+  --band: #0d4b40;
+  --band-pill: rgba(255, 255, 255, 0.1);
+  --hot: #f2803d;
+  --hot-ink: #f59a5f;
+  --bg: #121314;
+  --card: #1c1d20;
+  --raised: #26282b;
+  --press: #2c2e32;
+  --hover: #222326;
+  --text: #ececed;
+  --text-2: #a8a8ad;
+  --text-3: #8f8f95;
+  --hair: rgba(255, 255, 255, 0.08);
+  --rail: #34363a;
+  --node: #55585d;
+  --passed: #3d4044;
+  --switch: #3a3c40;
+  --led-bg: #2a2c30;
+  --led: #ffb84d;
+  --skeleton: #26282b;
+  --toast: #ececed;
+  --toast-ink: #171717;
+  --banner: #2a2c30;
+  --float: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 html.big {
@@ -541,16 +577,25 @@ ol {
   white-space: nowrap;
 }
 
+/* One line always: longer words (English, bigger text) scroll sideways rather than make the row taller. */
 .seg {
   display: flex;
   gap: 24px;
   padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.seg::-webkit-scrollbar {
+  display: none;
 }
 
 .seg button {
   position: relative;
+  flex: none;
   color: var(--text-3);
   line-height: 44px;
+  white-space: nowrap;
   transition: color 150ms var(--ease);
 }
 
@@ -933,6 +978,11 @@ html.big .chip {
   font-size: var(--fs-eta);
   font-weight: 500;
   line-height: var(--lh-eta);
+}
+
+/* "6 min": English puts a space where Chinese runs the number into 分钟. */
+:lang(en) .eta {
+  gap: 4px;
 }
 
 .eta.soon {
@@ -1589,6 +1639,41 @@ html.big .n-lines .chip {
   left: 0;
 }
 
+/*
+ * The bar keeps one height: a label stays on one line. Two buttons stay the same width whatever they say, so turning
+ * a reminder on moves nothing; 结束导航 takes only its own width so the step's button has room. English labels run
+ * about twice as long as Chinese, so with large text they keep the size of the bar's other words.
+ */
+.actions-in .btn {
+  min-width: 0;
+}
+
+.actions-in .btn:not(.small) {
+  gap: 6px;
+  padding: 0 10px;
+}
+
+html.big:lang(en) .actions-in .btn:not(.small) {
+  font-size: var(--fs-m);
+}
+
+@media (max-width: 359px) {
+  html.big .actions-in .btn:not(.small) {
+    font-size: var(--fs-m);
+  }
+}
+
+.actions-in .btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#jend {
+  flex: none;
+}
+
 /* settings */
 
 .stepper {
@@ -1964,9 +2049,13 @@ body.has-actions .watchbar {
 }
 
 @media (prefers-color-scheme: dark) {
-  .toast .undo {
+  :root:not([data-theme="light"]) .toast .undo {
     color: #0b7560;
   }
+}
+
+:root[data-theme="dark"] .toast .undo {
+  color: #0b7560;
 }
 
 /* loading */
@@ -2230,6 +2319,13 @@ a.plan:active {
 
 .p-min b {
   margin-right: 2px;
+}
+
+:lang(en) .p-min b {
+  margin-right: 4px;
+}
+
+.p-min b {
   color: var(--text);
   font-size: var(--fs-h);
   font-weight: 500;
@@ -2392,13 +2488,21 @@ a.plan:active {
 }
 
 @media (prefers-color-scheme: dark) {
-  .mapbox .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  :root:not([data-theme="light"]) .mapbox .maplibregl-ctrl.maplibregl-ctrl-attrib {
     background-color: rgba(28, 29, 32, 0.75);
   }
 
-  .mapbox .maplibregl-ctrl-attrib a {
+  :root:not([data-theme="light"]) .mapbox .maplibregl-ctrl-attrib a {
     color: rgba(255, 255, 255, 0.75);
   }
+}
+
+:root[data-theme="dark"] .mapbox .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background-color: rgba(28, 29, 32, 0.75);
+}
+
+:root[data-theme="dark"] .mapbox .maplibregl-ctrl-attrib a {
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .mk {
