@@ -1037,6 +1037,10 @@ html.big .n-lines .chip {
   color: var(--text-2);
 }
 
+.when .left.hot {
+  color: var(--hot-ink);
+}
+
 .when .roll > span {
   overflow: hidden;
   white-space: nowrap;
@@ -1061,6 +1065,20 @@ html.big .n-lines .chip {
   line-height: var(--lh-m);
 }
 
+/* A ride's waiting and on-board views share one cell, so getting on moves nothing below them. */
+.rhead {
+  display: grid;
+}
+
+.rhead > div {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.rhead > .off {
+  visibility: hidden;
+}
+
 .strip-head {
   display: flex;
   align-items: center;
@@ -1081,6 +1099,11 @@ html.big .n-lines .chip {
   left: 23px;
   width: 2px;
   background: var(--rail);
+}
+
+.strip .sk-rail {
+  top: 22px;
+  bottom: 26px;
 }
 
 .strip .run {
@@ -1155,9 +1178,12 @@ html.big .n-lines .chip {
   position: relative;
   min-height: 44px;
   padding: 12px 16px 12px 48px;
+  overflow: hidden;
   color: var(--text-3);
   font-size: var(--fs-m);
   line-height: var(--lh-m);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .edge::before {
@@ -1202,6 +1228,17 @@ html.big .n-lines .chip {
   min-height: 20px;
   color: var(--text-3);
   font-size: var(--fs-m);
+  line-height: var(--lh-m);
+}
+
+.prev.hot {
+  color: var(--hot-ink);
+}
+
+.prev .roll > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .prev .pi {
@@ -1234,6 +1271,14 @@ html.big .n-lines .chip {
   line-height: var(--lh-h);
 }
 
+.nname.long {
+  font-size: var(--fs-eta);
+}
+
+.nname.longer {
+  font-size: var(--fs-l);
+}
+
 .nsub {
   display: grid;
   min-height: var(--lh-m);
@@ -1258,12 +1303,13 @@ html.big .n-lines .chip {
   border-radius: 2px;
 }
 
+/* Teal is the part still to ride, as on the line below; grey is the part behind. */
 .track .base {
-  background: var(--rail);
+  background: var(--brand-line);
 }
 
 .track .fill {
-  background: var(--brand-line);
+  background: var(--passed);
   transform: scaleX(0);
   transform-origin: 0 50%;
   transition: transform 1200ms var(--ease);
@@ -1276,12 +1322,20 @@ html.big .n-lines .chip {
   height: 4px;
   margin-left: -2px;
   border-radius: 50%;
-  background: var(--node);
+  background: rgba(255, 255, 255, 0.85);
   transition: background-color 400ms var(--ease);
 }
 
 .track .tk.past {
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--node);
+}
+
+.track.off .base {
+  background: var(--rail);
+}
+
+.track.off .tk {
+  background: var(--node);
 }
 
 .track .end {
@@ -1302,31 +1356,26 @@ html.big .n-lines .chip {
   left: 0;
   width: 0;
   height: 24px;
-  transition: transform 1200ms var(--ease);
+  transition: transform 1200ms var(--ease), opacity 400ms var(--ease);
+}
+
+.track.before .mover {
+  opacity: 0;
 }
 
 .track .bus {
   left: -12px;
 }
 
-.tlabels {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: var(--lh-s);
-  margin-top: 4px;
-  color: var(--text-3);
-  font-size: var(--fs-s);
-  line-height: var(--lh-s);
-}
-
-.tlabels span {
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-
-.tlabels span + span {
-  text-align: right;
+.rdest {
+  height: var(--lh-m);
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-m);
+  line-height: var(--lh-m);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .remain {
@@ -1334,7 +1383,7 @@ html.big .n-lines .chip {
   align-items: baseline;
   gap: 8px;
   min-height: var(--lh-b);
-  margin-top: 16px;
+  margin-top: 12px;
   font-weight: 500;
 }
 
@@ -1434,6 +1483,20 @@ html.big .n-lines .chip {
 
 .status.on .icon {
   color: var(--brand-ink);
+}
+
+.status.hot {
+  color: var(--hot-ink);
+}
+
+/* The small buttons beside a ride's status keep their size and take taps over 44 px of the bar's height. */
+.actions-in .btn.small::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 0;
+  bottom: -6px;
+  left: 0;
 }
 
 /* settings */
@@ -1548,22 +1611,32 @@ body.has-tabs .watchbar {
 }
 
 body.has-actions .watchbar {
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  bottom: calc(68px + env(safe-area-inset-bottom));
 }
 
 .wb {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
+  height: 48px;
   padding: 0 12px;
   border-radius: 12px;
   background: var(--card);
   box-shadow: var(--float);
 }
 
+/* One line whatever it says, so the bar never changes height. */
 .wb .t {
+  display: block;
+  overflow: hidden;
   font-size: var(--fs-m);
+  line-height: var(--lh-m);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb .wb-bell {
+  color: var(--brand-ink);
 }
 
 .banner {
@@ -1622,8 +1695,8 @@ body.has-actions .watchbar {
 
 .b-x {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   color: rgba(255, 255, 255, 0.6);
@@ -1765,6 +1838,33 @@ body.has-actions .watchbar {
 .toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* 撤销 in a toast: the one part of it that takes taps, with a 44 px target. */
+.toast .undo {
+  position: relative;
+  margin-left: 16px;
+  color: var(--brand-line);
+  font-weight: 500;
+}
+
+.toast.show .undo {
+  pointer-events: auto;
+}
+
+.toast .undo::after {
+  content: "";
+  position: absolute;
+  top: -12px;
+  right: -16px;
+  bottom: -12px;
+  left: -12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .toast .undo {
+    color: #0b7560;
+  }
 }
 
 /* loading */

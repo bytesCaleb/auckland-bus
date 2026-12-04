@@ -9,7 +9,7 @@ import { citywide, parseAlerts, protect, relevant, splitLines, unprotect } from 
 import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
 import { serviceTime } from '../src/worker/time';
 import { parseStopTimes, parseTrip, serviceDate, tripView } from '../src/worker/trips';
-import { due, eta, finished, progress, span, type TripData } from '../src/client/trip';
+import { due, eta, finished, progress, span, staleness, stripRows, type Progress, type Row, type TripData } from '../src/client/trip';
 import { boardAndDest, decodeLine, inAuckland, ordered, ridden, rides, stepsOf, type Plan } from '../src/client/plan';
 import { sky } from '../src/client/weather';
 
@@ -312,6 +312,38 @@ check('the line shows a few stops around the bus and the stop that matters', () 
   assert.deepEqual(span(43, 9.5, 12, 7, 3), { from: 8, to: 15 });
   assert.deepEqual(span(43, 1, 30, 7, 3), { from: 23, to: 33 });
   assert.deepEqual(span(43, 33.5, 37, 6, 2, 12), { from: 32, to: 39 });
+});
+
+check('trip pages: the stops around the bus and the rider\'s stops, the rest folded into a row each', () => {
+  const at = (reached: number, started = true): Progress => ({ reached, at: started ? reached + 0.5 : reached, delay: 0, live: true, started, done: false });
+  const rows = (r: Row[]) => r.map((x) => ('i' in x ? String(x.i) : x.a + '-' + x.b)).join(' ');
+  const line = stripRows(43, at(2), 12, -1);
+  assert.equal(rows(line.rows), '0-4 5 6 7 8 9 10 11 12 13 14 15 16-42');
+  assert.equal(line.focus, 12);
+  assert.equal(rows(stripRows(43, at(0, false), 30, -1).rows), '0-22 23 24 25 26 27 28 29 30 31 32 33 34-42');
+  // A ride before the bus gets to the stop: the bus coming, then the stops on to the one to get off folded.
+  const wait = stripRows(43, at(9), 12, 37);
+  assert.equal(rows(wait.rows), '0-8 9 10 11 12 13 14 15-35 36 37 38-42');
+  assert.deepEqual([wait.key, wait.focus], ['wait', 37]);
+  assert.equal(rows(stripRows(43, at(9), 12, 14).rows), '0-8 9 10 11 12 13 14 15-42');
+  // On board and far from the stop to get off: the stop just passed and the next three, then the last two.
+  const ride = stripRows(43, at(20), 12, 37);
+  assert.equal(rows(ride.rows), '0-19 20 21 22 23 24-35 36 37 38-42');
+  assert.notEqual(stripRows(43, at(21), 12, 37).key, ride.key, 'drawn again at each stop');
+  // Six stops or fewer: the stops around the one to get off. No row after the last stop of the line.
+  assert.equal(rows(stripRows(43, at(33), 12, 37).rows), '0-31 32 33 34 35 36 37 38 39 40-42');
+  assert.equal(rows(stripRows(43, at(31), 12, 42).rows), '0-30 31 32 33 34 35-40 41 42');
+  assert.equal(rows(stripRows(43, at(37), 12, 42).rows), '0-35 36 37 38 39 40 41 42');
+});
+
+check('a vehicle on its way that AT has not seen for over 3 minutes: how many minutes', () => {
+  const seen = fake({ seq: 2, kind: 'dep', time: base + 3 * MIN, delay: MIN, ts: base + 3 * MIN });
+  assert.equal(staleness(seen, progress(seen, base + 5 * MIN), base + 5 * MIN), 0);
+  assert.equal(staleness(seen, progress(seen, base + 12 * MIN), base + 12 * MIN), 9);
+  // Not on its way yet, or the timetable alone: there is no position to be old.
+  const waiting = fake({ seq: 1, kind: 'dep', time: base + MIN, delay: MIN, ts: base - 10 * MIN });
+  assert.equal(staleness(waiting, progress(waiting, base), base), 0);
+  assert.equal(staleness(fake(null), progress(fake(null), base + 5 * MIN), base + 5 * MIN), 0);
 });
 
 check('reminders: a few stops before, the next stop, and where to get off', () => {

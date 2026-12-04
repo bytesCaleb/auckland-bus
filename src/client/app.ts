@@ -2,7 +2,7 @@ import placesData from './places.json';
 import { canMap, drawPlan, type PlanMap } from './map';
 import { boardAndDest, inAuckland, minutes, ordered, ridden, rides, stepsOf, type Order, type Plan, type PlanStop, type RideLeg, type Step } from './plan';
 import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
-import { IMPLIED, due, eta, finished, progress, span, type AlertKey, type Progress, type TripData, type WatchState } from './trip';
+import { IMPLIED, due, eta, finished, progress, staleness, stripRows, type AlertKey, type Progress, type Row, type TripData, type WatchState } from './trip';
 import { sky } from './weather';
 
 interface Departure {
@@ -100,14 +100,12 @@ interface TripEntry {
 }
 
 interface Strip {
-  from: number;
-  to: number;
+  /** What the rows were chosen for (see stripRows); another key draws them again. */
+  key: string;
   focus: number;
-  named: boolean;
+  last: number;
+  rows: Row[];
   items: HTMLElement[];
-  rows: HTMLElement[];
-  top: HTMLElement | null;
-  bottom: HTMLElement | null;
   bus: HTMLElement;
   rail: HTMLElement;
   run: HTMLElement;
@@ -441,6 +439,11 @@ const SK_MORE = '<div class="more"><span class="sk w40"></span></div>';
 
 function skeletonRows(n: number): string {
   return '<div class="row sk-row"><span class="lead"><span class="sk dot"></span></span><span class="t"><span class="sk w60"></span><span class="sk w40"></span></span></div>'.repeat(n);
+}
+
+/** The line of a trip while it loads: rows as tall as its stops, about as many as it usually has. */
+function skeletonStrip(n: number): string {
+  return '<span class="rail sk-rail"></span><ol>' + '<li class="sr"><span class="node"></span><span class="t"><span class="sk w60"></span></span></li>'.repeat(n) + '</ol>';
 }
 
 function skeletonCard(): string {
@@ -1483,14 +1486,15 @@ function paintStop(): void {
 
 function renderTrip(v: TripView): void {
   tripPage = { trip: v.trip, seq: v.seq, dest: v.dest, strip: null, track: null, board: null, message: '' };
-  const ride = v.dest !== null;
   document.title = APP;
+  // This page says what a reminder's banner about the trip says.
+  if (bannerTarget?.v === 'trip' && bannerTarget.trip === v.trip) hideBanner();
   root.innerHTML =
-    header('<span class="chip sk-chip" id="t-chip"></span><span class="roll" id="t-dest"></span>', ride ? '<button type="button" class="nav-txt" id="end">结束</button>' : REFRESH) +
-    '<section class="top"><div class="top-in" id="t-top">' + (ride ? rideTop() : waitTop()) + '</div></section>' +
+    header('<span class="chip sk-chip" id="t-chip"></span><span class="roll" id="t-dest"></span>', REFRESH) +
+    '<section class="top"><div class="top-in" id="t-top">' + (v.dest === null ? waitTop() : rideTop()) + '</div></section>' +
     '<div class="page"><section class="card" id="t-card"><div class="strip-head"><span id="s-left"></span><span id="s-upd"></span></div>' +
-    '<div class="strip" id="strip">' + skeletonRows(5) + '</div></section>' + credit(false) + '</div>' +
-    '<div class="actions"><div class="actions-in" id="actions">' + actionsShape(ride) + '</div></div>';
+    '<div class="strip" id="strip">' + skeletonStrip(10) + '</div></section></div>' +
+    '<div class="actions"><div class="actions-in" id="actions">' + actionsShape(v) + '</div></div>';
   if (tripGone.has(v.trip)) {
     tripMessage('找不到这班车，可能已经开完了');
     return;
@@ -1505,16 +1509,23 @@ function renderTrip(v: TripView): void {
 function waitTop(): string {
   return (
     '<div class="at" id="w-at"><span class="sk w60"></span></div>' +
-    '<div class="when" id="w-big"><span class="num roll" id="w-num"></span><span class="unit roll" id="w-unit"></span><span class="left roll" id="w-left"></span></div>' +
+    '<div class="when" id="w-big"><span class="pre" id="w-pre" hidden>约</span><span class="num roll" id="w-num"></span><span class="unit roll" id="w-unit"></span>' +
+    '<span class="left roll" id="w-left"></span></div>' +
     '<div class="sub2 roll" id="w-next"></div>'
   );
 }
 
+/**
+ * A ride: until the vehicle gets to the stop, the same as the line page; on board, the next stop. The two lie in the
+ * same place and the taller sets the height, so getting on moves nothing. Below them the ride, with where it ends.
+ */
 function rideTop(): string {
   return (
-    '<div class="prev"><span class="pi" id="r-pi"></span><span class="roll" id="r-prev"></span></div><div class="nlabel" id="r-label"></div>' +
-    '<div class="nname roll" id="r-next"></div><div class="nsub roll" id="r-sub"></div><div class="track" id="track"></div>' +
-    '<div class="tlabels"><span id="r-from"></span><span id="r-to"></span></div><div class="remain"><span class="roll" id="r-left"></span><span class="roll" id="r-min"></span></div>'
+    '<div class="rhead"><div id="r-wait">' + waitTop() + '</div>' +
+    '<div class="off" id="r-ride"><div class="prev"><span class="pi" id="r-pi"></span><span class="roll" id="r-prev"></span></div><div class="nlabel" id="r-label"></div>' +
+    '<div class="nname roll" id="r-next"></div><div class="nsub roll" id="r-sub"></div></div></div>' +
+    '<div class="track" id="track"></div><div class="rdest" id="r-dest"><span class="sk w60"></span></div>' +
+    '<div class="remain"><span class="roll" id="r-left"></span><span class="roll" id="r-min"></span></div>'
   );
 }
 
@@ -1626,22 +1637,24 @@ function paintTrip(first = false): void {
 
 function soon(at: number, now: number, verb: string): string {
   const m = Math.round((at - now) / MINUTE);
-  if (m <= 0) return verb === '发车' ? '即将发车' : '马上就到';
+  if (m <= 0) return verb === '发车' ? '即将发车' : '即将到站';
   if (m >= 60) return clock(at) + (verb ? ' ' + verb : '');
   return '约 ' + m + ' 分钟' + (verb ? '后' + verb : '');
 }
 
 function paintWait(t: TripData, p: Progress, board: number, now: number): void {
   const at = stopInfo(t.stops[board].id);
-  setText('w-at', '在 ' + at.name + (at.platform ? ' ' + at.platform + ' 站台' : '') + ' 等车' + (p.live || t.cancelled ? '' : ' · 按时刻表'));
+  setText('w-at', '在 ' + at.name + (at.platform ? ' ' + at.platform + ' 站台' : ' ') + '上车' + (p.live || t.cancelled ? '' : ' · 按时刻表'));
   const origin = board === 0;
+  // A position AT reported a while ago: the time is only a guess, and how old the position is says why.
+  const old = staleness(t, p, now);
   let num = '';
   let unit = '';
   let left = '';
   let word = true;
   if (t.cancelled) num = '已取消';
   else if (p.started && p.at > board + 0.02) num = '已开走';
-  else if (p.started && p.reached === board) num = '到站了';
+  else if (p.started && p.reached === board) num = '已到站';
   else {
     const when = eta(t, p, board, now);
     const mins = Math.round((when - now) / MINUTE);
@@ -1650,10 +1663,13 @@ function paintWait(t: TripData, p: Progress, board: number, now: number): void {
       word = false;
       num = mins >= 60 ? clock(when) : String(mins);
       unit = mins >= 60 ? (origin ? '发车' : '到站') : origin ? '分钟后发车' : '分钟';
-      if (!origin) left = '还有 ' + (board - p.reached) + ' 站';
+      if (!origin) left = old ? '位置 ' + old + ' 分钟前' : '还有 ' + (board - p.reached) + ' 站';
     }
   }
   document.getElementById('w-big')?.classList.toggle('word', word);
+  const pre = document.getElementById('w-pre');
+  if (pre) pre.hidden = word || !old;
+  document.getElementById('w-left')?.classList.toggle('hot', old > 0);
   roll('w-num', num);
   roll('w-unit', unit);
   roll('w-left', left);
@@ -1674,10 +1690,14 @@ function nextOne(t: TripData, p: Progress, board: number, now: number): string {
 
 function maybeDeps(): void {
   const tp = tripPage;
-  if (!tp || tp.dest !== null || tp.message) return;
-  const stop = trips.get(tp.trip)?.data.stops.find((s) => s.seq === tp.seq);
-  const s = stop ? byId.get(stop.id) : undefined;
+  const e = tp ? trips.get(tp.trip) : undefined;
+  if (!tp || !e || tp.message) return;
+  const board = e.data.stops.findIndex((s) => s.seq === tp.seq);
+  const s = board >= 0 ? byId.get(e.data.stops[board].id) : undefined;
   if (!s) return;
+  // The next vehicle matters while waiting; on board, a ride page has no use for it.
+  const p = progress(e.data, Date.now() + e.skew);
+  if (tp.dest !== null && p.started && p.reached >= board) return;
   const b = boardOf(s.code);
   tp.board = b;
   if (b.loading || Date.now() - b.tried < 120_000) return;
@@ -1689,71 +1709,104 @@ function maybeDeps(): void {
 }
 
 function paintRide(t: TripData, p: Progress, board: number, dest: number, now: number): void {
-  const from = stopInfo(t.stops[board].id);
+  const waiting = t.cancelled || !p.started || p.reached < board;
+  const wait = document.getElementById('r-wait');
+  const ride = document.getElementById('r-ride');
+  if (wait && ride) {
+    // Getting on: the on-board view fades in once where the waiting one was.
+    if (!waiting && !instant && ride.classList.contains('off')) ride.classList.add('appear');
+    wait.classList.toggle('off', !waiting);
+    ride.classList.toggle('off', waiting);
+  }
   const to = stopInfo(t.stops[dest].id);
-  setText('r-from', from.gloss || from.name);
-  setText('r-to', to.gloss || to.name);
+  setText('r-dest', '下车 ' + to.name + (to.gloss ? ' · ' + to.gloss : ''));
+  let left = '';
+  let mins = '';
+  if (waiting) {
+    paintWait(t, p, board, now);
+    if (!t.cancelled) {
+      left = '上车后坐 ' + (dest - board) + ' 站';
+      mins = '约 ' + Math.max(1, Math.round((t.stops[dest].at - t.stops[board].at) / MINUTE)) + ' 分钟';
+    }
+  } else {
+    paintOnBoard(t, p, board, dest, now);
+    if (p.reached < dest) {
+      left = '还有 ' + (dest - p.reached) + ' 站下车';
+      mins = soon(eta(t, p, dest, now), now, '');
+    }
+  }
+  roll('r-left', left);
+  roll('r-min', mins);
+  paintTrack(t, p, board, dest, waiting);
+}
+
+/** On board: the stop just passed, the next one and when the vehicle gets there; at the end, the stop to get off. */
+function paintOnBoard(t: TripData, p: Progress, board: number, dest: number, now: number): void {
+  const old = staleness(t, p, now);
   let mark = 'check';
   let prev = '';
   let label = '';
-  let name = '';
-  let sub = '';
-  let left = '';
-  let mins = '';
-  let hot = false;
-  if (t.cancelled) {
-    mark = 'triangle-alert';
-    prev = '这班车已取消';
-    label = '下车站';
-    name = to.gloss || to.name;
-    sub = to.gloss ? to.name : '';
-  } else if (!p.started || p.reached < board) {
-    mark = 'clock';
-    prev = '等车中' + (p.live ? '' : ' · 按时刻表');
-    label = '上车站';
-    name = from.gloss || from.name;
-    sub = (from.gloss ? from.name + ' · ' : '') + soon(eta(t, p, board, now), now, board === 0 ? '发车' : '到站');
-    left = '上车后坐 ' + (dest - board) + ' 站';
-    mins = '约 ' + Math.max(1, Math.round((t.stops[dest].at - t.stops[board].at) / MINUTE)) + ' 分钟';
-  } else if (p.reached >= dest) {
+  let stop = dest;
+  let when = '';
+  if (p.reached >= dest) {
+    mark = 'circle-check';
     prev = '已到站';
-    label = '到站了';
-    hot = true;
-    name = to.gloss || to.name;
-    sub = to.gloss ? to.name : '';
+    label = '请下车';
   } else {
-    const next = p.reached + 1;
-    const ni = stopInfo(t.stops[next].id);
-    prev = p.reached === board && p.at === board ? '在 ' + from.name + ' 上车' : '刚过 ' + stopInfo(t.stops[p.reached].id).name;
-    hot = next === dest;
-    label = hot ? '下一站下车' : '下一站';
-    name = ni.gloss || ni.name;
-    sub = (ni.gloss ? ni.name + ' · ' : '') + soon(eta(t, p, next, now), now, '到');
-    left = '还有 ' + (dest - p.reached) + ' 站下车';
-    mins = soon(eta(t, p, dest, now), now, '');
+    stop = p.reached + 1;
+    label = stop === dest ? '下一站下车' : '下一站';
+    when = soon(eta(t, p, stop, now), now, '到');
+    if (old) {
+      mark = 'clock';
+      prev = '位置 ' + old + ' 分钟前';
+    } else if (p.reached === board && p.at === board) prev = '在 ' + stopInfo(t.stops[board].id).name + ' 上车';
+    else prev = '刚过 ' + stopInfo(t.stops[p.reached].id).name;
   }
+  const info = stopInfo(t.stops[stop].id);
   const pi = document.getElementById('r-pi');
   if (pi && pi.dataset.icon !== mark) {
     pi.innerHTML = icon(mark);
     pi.dataset.icon = mark;
   }
+  pi?.parentElement?.classList.toggle('hot', old > 0);
   roll('r-prev', prev);
   const lab = document.getElementById('r-label');
   if (lab) {
     lab.textContent = label;
-    lab.classList.toggle('hot', hot);
+    lab.classList.toggle('hot', stop === dest);
   }
-  roll('r-next', name);
-  roll('r-sub', sub);
-  roll('r-left', left);
-  roll('r-min', mins);
-  paintTrack(t, p, board, dest);
+  roll('r-next', info.name);
+  fitName('r-next', info.name);
+  roll('r-sub', info.gloss && when ? info.gloss + ' · ' + when : info.gloss || when);
 }
 
-function paintTrack(t: TripData, p: Progress, board: number, dest: number): void {
+const ruler = document.createElement('canvas').getContext('2d');
+
+/** A long stop name gets a smaller size instead of a second line, so nothing below it moves as the stops go by. */
+function fitName(id: string, name: string): void {
+  const el = document.getElementById(id);
+  if (!el || !ruler || el.dataset.fit === name) return;
+  el.dataset.fit = name;
+  const room = el.clientWidth - 2;
+  const fits = () => {
+    const cs = getComputedStyle(el);
+    ruler.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    return ruler.measureText(name).width <= room;
+  };
+  el.classList.remove('long', 'longer');
+  if (fits()) return;
+  el.classList.add('long');
+  if (fits()) return;
+  el.classList.replace('long', 'longer');
+}
+
+function paintTrack(t: TripData, p: Progress, board: number, dest: number, waiting: boolean): void {
   const tp = tripPage;
   const box = document.getElementById('track');
   if (!tp || !box) return;
+  // Until the vehicle gets to the stop to get on, all of the ride is still ahead and the vehicle is not on it.
+  box.classList.toggle('before', waiting);
+  box.classList.toggle('off', t.cancelled);
   const key = t.trip + ':' + board + ':' + dest;
   if (!tp.track || tp.track.key !== key) {
     const n = dest - board;
@@ -1789,19 +1842,21 @@ function paintStrip(t: TripData, p: Progress, board: number, dest: number, fetch
   const tp = tripPage;
   const box = document.getElementById('strip');
   if (!tp || !box) return;
-  const ride = dest >= 0;
-  const focus = ride ? dest : board;
+  const want = stripRows(t.stops.length, p, board, dest);
+  // The names come with the stop list, so the rows are drawn again once it is there.
+  const key = want.key + (ready ? '' : ' unnamed');
   let strip = tp.strip;
-  if (strip && strip.focus === focus && strip.named === ready) {
-    const top = strip.top;
-    if (ride && top) {
-      const text = edgeText(t, p, board, strip.from, true);
-      if (top.textContent !== text) top.textContent = text;
-    }
-    placeStrip(strip, p, instant);
+  if (strip && strip.key === key) {
+    // A folded row can say where the vehicle is, so its words follow it.
+    const s = strip;
+    s.rows.forEach((row, k) => {
+      if ('i' in row) return;
+      const text = foldText(t, p, row, board, dest);
+      if (s.items[k].textContent !== text) s.items[k].textContent = text;
+    });
+    placeStrip(s, p, instant);
   } else {
-    const range = ride ? span(t.stops.length, p.at, focus, 6, 2, board) : span(t.stops.length, p.at, focus, 7, 3);
-    strip = buildStrip(box, t, p, range.from, range.to, focus, board, ride);
+    strip = buildStrip(box, t, p, want.rows, want.focus, board, dest, key);
     tp.strip = strip;
     placeStrip(strip, p, true);
   }
@@ -1811,41 +1866,44 @@ function paintStrip(t: TripData, p: Progress, board: number, dest: number, fetch
   setText('s-upd', t.cancelled ? '已取消' : !p.live ? '按时刻表' : reported && now - reported > 3 * MINUTE ? clock(reported) + ' 的位置' : clock(fetched) + ' 更新');
 }
 
-/** The row above the list: how many stops it leaves out, or on a ride, where the vehicle is before it gets to you. */
-function edgeText(t: TripData, p: Progress, board: number, from: number, ride: boolean): string {
-  const origin = stopInfo(t.stops[0].id).name;
-  if (!ride) return '前面 ' + from + ' 站 · ' + origin + ' 发车';
-  const at = stopInfo(t.stops[board].id).name;
-  if (!p.started) return '车还没从 ' + origin + ' 发车';
-  if (p.reached < board) return '车还有 ' + (board - p.reached) + ' 站到 ' + at;
-  return from > board ? '前面 ' + (from - board) + ' 站 · 在 ' + at + ' 上车' : '在 ' + at + ' 上车';
+/** The words of a folded row: what its stops are to the rider, or for the first ones, where the vehicle is. */
+function foldText(t: TripData, p: Progress, row: { a: number; b: number }, board: number, dest: number): string {
+  const last = t.stops.length - 1;
+  const name = (i: number) => stopInfo(t.stops[i].id).name;
+  const n = row.b - row.a + 1;
+  if (row.a > 0) return row.b === last ? '再往后 ' + n + ' 站到终点 ' + name(last) : '中间还有 ' + n + ' 站';
+  if (dest >= 0 && row.b >= board) return row.b > board ? '上车后已过 ' + (row.b - board) + ' 站' : '在 ' + name(board) + ' 上车';
+  if (!p.started) return '车还没从 ' + name(0) + ' 发车';
+  if (p.at < row.b + 1) return '车还有 ' + (board - p.reached) + ' 站到 ' + name(board);
+  return '已过 ' + n + ' 站 · ' + name(0) + ' 发车';
 }
 
-function buildStrip(box: HTMLElement, t: TripData, p: Progress, from: number, to: number, focus: number, board: number, ride: boolean): Strip {
-  const last = t.stops.length - 1;
+function buildStrip(box: HTMLElement, t: TripData, p: Progress, rows: Row[], focus: number, board: number, dest: number, key: string): Strip {
+  const waiting = !p.started || p.reached < board;
   const parts = ['<span class="rail"></span><span class="run"></span><ol>'];
-  // On a ride the top row is always there: before boarding it is where the vehicle is drawn.
-  if (ride || from > 0) parts.push('<li class="edge edge-top">' + esc(edgeText(t, p, board, from, ride)) + '</li>');
-  for (let i = from; i <= to; i++) {
+  for (const row of rows) {
+    if (!('i' in row)) {
+      parts.push('<li class="edge">' + esc(foldText(t, p, row, board, dest)) + '</li>');
+      continue;
+    }
+    const i = row.i;
     const info = stopInfo(t.stops[i].id);
-    const side = i === focus ? (ride ? '在这站下车' : board === 0 ? '你在这上车' : '你在这等车') : ride && i === board ? '上车' : '';
+    // The rider's own stops: where they get on while waiting for it, and the one the page is about.
+    const own = i === focus || (i === board && waiting);
+    const side = i === focus ? (dest < 0 ? '在这上车' : '在这下车') : i === board ? (waiting ? '在这上车' : '上车') : '';
     parts.push(
-      '<li class="sr' + (i === focus ? ' focus' : '') + '"><span class="node"></span><span class="t"><span class="nm">' + esc(info.name) + '</span>' +
+      '<li class="sr' + (own ? ' focus' : '') + '"><span class="node"></span><span class="t"><span class="nm">' + esc(info.name) + '</span>' +
         (info.gloss ? '<small>' + esc(info.gloss) + '</small>' : '') + '</span>' + (side ? '<span class="side">' + side + '</span>' : '') + '</li>',
     );
   }
-  if (to < last) parts.push('<li class="edge edge-bottom">' + esc('后面还有 ' + (last - to) + ' 站到 ' + stopInfo(t.stops[last].id).name) + '</li>');
   parts.push('</ol><span class="bus">' + icon(modeIcon(t.type)) + '</span>');
   box.innerHTML = parts.join('');
   return {
-    from,
-    to,
+    key,
     focus,
-    named: ready,
+    last: t.stops.length - 1,
+    rows,
     items: Array.from(box.querySelectorAll<HTMLElement>('li')),
-    rows: Array.from(box.querySelectorAll<HTMLElement>('li.sr')),
-    top: box.querySelector<HTMLElement>('li.edge-top'),
-    bottom: box.querySelector<HTMLElement>('li.edge-bottom'),
     bus: box.querySelector('.bus') as HTMLElement,
     rail: box.querySelector('.rail') as HTMLElement,
     run: box.querySelector('.run') as HTMLElement,
@@ -1854,29 +1912,23 @@ function buildStrip(box: HTMLElement, t: TripData, p: Progress, from: number, to
 
 function placeStrip(s: Strip, p: Progress, skip: boolean): void {
   const mid = (el: HTMLElement) => el.offsetTop + el.offsetHeight / 2;
-  const centers = s.rows.map(mid);
-  // Measured every time: rows grow with large text, and the top row's words change on a ride.
-  const first = mid(s.items[0]);
-  s.rail.style.top = first + 'px';
-  s.rail.style.height = mid(s.items[s.items.length - 1]) - first + 'px';
-  s.run.style.height = centers[s.focus - s.from] + 'px';
-  const y = (at: number): number => {
-    if (at < s.from) return s.top ? mid(s.top) : centers[0];
-    if (at > s.to) return s.bottom ? mid(s.bottom) : centers[centers.length - 1];
-    const i = Math.floor(at);
-    const a = centers[i - s.from];
-    const b = i + 1 <= s.to ? centers[i + 1 - s.from] : a;
-    return a + (b - a) * (at - i);
-  };
-  const by = y(p.at);
-  const fy = centers[s.focus - s.from];
+  // Measured every time: rows grow with large text.
+  const centers = s.items.map(mid);
+  // Where stop i is drawn: on its own row, or on the folded row it is in.
+  const yOf = (i: number): number => centers[s.rows.findIndex((r) => ('i' in r ? r.i === i : r.a <= i && i <= r.b))];
+  s.rail.style.top = centers[0] + 'px';
+  s.rail.style.height = centers[centers.length - 1] - centers[0] + 'px';
+  const fy = yOf(s.focus);
+  s.run.style.height = fy + 'px';
+  const i = Math.floor(p.at);
+  const by = yOf(i) + (yOf(Math.min(i + 1, s.last)) - yOf(i)) * (p.at - i);
   withoutTransition([s.bus, s.run], skip, () => {
     s.bus.style.transform = 'translateY(' + (by - s.bus.offsetHeight / 2).toFixed(1) + 'px)';
     s.run.style.transform = 'scaleY(' + (by < fy ? (fy - by) / fy : 0).toFixed(4) + ')';
-    s.rows.forEach((li, k) => {
-      const i = s.from + k;
-      li.classList.toggle('passed', i < p.at - 0.01);
-      li.classList.toggle('ahead', i > p.at && i < s.focus);
+    s.rows.forEach((row, k) => {
+      if (!('i' in row)) return;
+      s.items[k].classList.toggle('passed', row.i < p.at - 0.01);
+      s.items[k].classList.toggle('ahead', row.i > p.at && row.i < s.focus);
     });
   });
 }
@@ -1895,30 +1947,37 @@ function paintActions(t: TripData, p: Progress, board: number, dest: number): vo
         ? '<button type="button" class="btn on" id="arrive">' + icon('check') + '<span>' + label + '已开</span></button>'
         : '<button type="button" class="btn primary" id="arrive"' + (gone ? ' disabled' : '') + '>' + icon('bell') + '<span>' + label + '</span></button>');
   } else if (t.cancelled) {
-    html = '<div class="status">' + icon('triangle-alert') + '<span>这班车已取消</span></div><button type="button" class="btn secondary small" data-back>返回</button>';
+    html = '<div class="status hot">' + icon('triangle-alert') + '<span>这班车已取消</span></div><button type="button" class="btn secondary small" data-back>返回</button>';
   } else if (p.reached >= dest) {
     html =
       '<div class="status on">' + icon('circle-check') + '<span>已到 ' + esc(stopInfo(t.stops[dest].id).name) + '</span></div>' +
       '<button type="button" class="btn primary small" id="done">完成</button>';
-  } else {
-    const on = !!w && w.getoff && w.dest === t.stops[dest].seq;
-    html =
-      '<div class="status' + (on ? ' on' : '') + '">' + icon(on ? 'bell-ring' : 'bell-off') + '<span>' +
-      (on ? '下车提醒已开 · 提前 ' + settings.getoff + ' 站' : '下车提醒已关') + '</span></div>' +
-      (on ? '<button type="button" class="btn secondary small" id="edit">修改</button>' : '<button type="button" class="btn primary small" id="getoff-on">打开</button>');
-  }
+  } else html = getoffBar(!!w && w.getoff && w.dest === t.stops[dest].seq, true);
   if (box.dataset.html !== html) {
     box.innerHTML = html;
     box.dataset.html = html;
   }
 }
 
-/** The action bar greyed out while the trip loads, in the shape it will have, so nothing moves when it comes. */
-function actionsShape(ride: boolean): string {
-  return ride
-    ? '<div class="status">' + icon('bell-off') + '<span>下车提醒</span></div><button type="button" class="btn primary small" disabled>打开</button>'
-    : '<button type="button" class="btn secondary" disabled>' + icon('bell-ring') + '<span>下车提醒</span></button>' +
-        '<button type="button" class="btn primary" disabled>' + icon('bell') + '<span>到站提醒</span></button>';
+/** A ride's bar: whether the get-off reminder is on, and the button that changes it, greyed out until the trip loads. */
+function getoffBar(on: boolean, live: boolean): string {
+  const button = (cls: string, id: string, label: string) =>
+    '<button type="button" class="btn ' + cls + ' small"' + (live ? ' id="' + id + '"' : ' disabled') + '>' + label + '</button>';
+  return on
+    ? '<div class="status on">' + icon('bell-ring') + '<span>下车提醒已开 · 提前 ' + settings.getoff + ' 站</span></div>' + button('secondary', 'edit', '修改')
+    : '<div class="status">' + icon('bell-off') + '<span>下车提醒已关</span></div>' + button('primary', 'getoff-on', '打开');
+}
+
+/** The action bar while the trip loads: greyed out, in the shape it will have and with the reminders as they are. */
+function actionsShape(v: TripView): string {
+  const w = watch && watch.trip === v.trip && watch.board === v.seq ? watch : null;
+  if (v.dest !== null) return getoffBar(!!w && w.getoff && w.dest === v.dest, false);
+  return (
+    '<button type="button" class="btn secondary" disabled>' + icon('bell-ring') + '<span>下车提醒</span></button>' +
+    (w?.arrive
+      ? '<button type="button" class="btn on" disabled>' + icon('check') + '<span>到站提醒已开</span></button>'
+      : '<button type="button" class="btn primary" disabled>' + icon('bell') + '<span>到站提醒</span></button>')
+  );
 }
 
 // ---- reminders
@@ -1948,7 +2007,7 @@ function settle(w: Watch, e: TripEntry, kind: 'arrive' | 'getoff'): string {
   if (last === 'depart-soon') return '快发车了';
   if (last === 'arrive-lead') return '车还有 ' + (st.board - p.reached) + ' 站就到';
   if (last === 'arrive-next') return '车下一站就到';
-  if (last === 'arrive-here') return '车已经到站了';
+  if (last === 'arrive-here') return '车已到站';
   if (last === 'getoff-lead' && st.dest !== null) return '还有 ' + (st.dest - p.reached) + ' 站下车';
   if (last === 'getoff-next') return '下一站下车';
   return '';
@@ -1983,7 +2042,7 @@ function toggleArrive(): void {
   const already = settle(w, e, 'arrive');
   saveWatch();
   syncTicker();
-  toast(already || (got.replaced ? '已改为提醒这一班' : label === '发车提醒' ? '发车前 2 分钟提醒你' : '车还剩 ' + settings.arrive + ' 站时提醒你'));
+  toast((already || (got.replaced ? '已改为提醒这一班' : label === '发车提醒' ? '发车前 2 分钟提醒你' : '到站前 ' + settings.arrive + ' 站提醒你')) + '，请保持本页打开');
   paintTrip();
   paintWatchbar();
 }
@@ -2009,7 +2068,7 @@ function openPick(): void {
   openSheet('在哪站下车', rows.length ? '<div class="picks">' + rows.join('') + '</div>' : '<p class="empty">这一站之后没有能下车的站</p>');
 }
 
-function pickDest(seq: number, replace: boolean): void {
+function pickDest(seq: number): void {
   const tp = tripPage;
   const e = tp ? trips.get(tp.trip) : undefined;
   if (!tp || !e) return;
@@ -2021,19 +2080,45 @@ function pickDest(seq: number, replace: boolean): void {
   const already = settle(w, e, 'getoff');
   saveWatch();
   closeSheet(true);
-  go({ v: 'trip', trip: tp.trip, seq: tp.seq, dest: seq }, replace);
-  toast(already || '到站前 ' + settings.getoff + ' 站提醒你下车');
+  if (tp.dest === seq) {
+    syncTicker();
+    paintTrip();
+  } else go({ v: 'trip', trip: tp.trip, seq: tp.seq, dest: seq });
+  toast((already || '下车前 ' + settings.getoff + ' 站提醒你') + '，请保持本页打开');
 }
 
+let undo: (() => void) | null = null;
+
+/** A toast with 撤销 for what was just turned off. Only the button takes taps, and only while it shows. */
+function toastUndo(text: string, fn: () => void): void {
+  undo = fn;
+  toastEl.innerHTML = esc(text) + '<button type="button" class="undo" id="undo">撤销</button>';
+  toastEl.classList.add('show');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 5000);
+}
+
+/** From the 修改 sheet: the rider stays on the ride, and can take it back. */
 function getoffOff(): void {
-  if (watch && tripPage && watch.trip === tripPage.trip) {
-    watch.getoff = false;
-    if (watch.arrive) saveWatch();
-    else endWatch();
-  }
+  const tp = tripPage;
+  const w = watch;
   closeSheet();
-  toast('已关闭下车提醒');
+  if (!tp || !w || w.trip !== tp.trip || !w.getoff) return;
+  const kept: Watch = { ...w, fired: w.fired.slice() };
+  w.getoff = false;
+  if (w.arrive) saveWatch();
+  else endWatch();
   paintTrip();
+  toastUndo('已关闭下车提醒', () => {
+    // Unless another reminder was turned on since.
+    if (watch && watch !== w) return;
+    watch = kept;
+    saveWatch();
+    syncTicker();
+    unlockAudio();
+    paintTrip();
+    paintWatchbar();
+  });
 }
 
 function endRide(): void {
@@ -2098,8 +2183,7 @@ function checkWatch(): void {
 function alertFor(key: AlertKey, t: TripData, p: Progress, st: WatchState, now: number): void {
   const line = lineName(t.route, t.type);
   const at = stopInfo(t.stops[st.board].id).name;
-  const to = st.dest === null ? null : stopInfo(t.stops[st.dest].id);
-  const toName = to ? to.gloss || to.name : '';
+  const toName = st.dest === null ? '' : stopInfo(t.stops[st.dest].id).name;
   const mins = (i: number) => Math.max(1, Math.round((eta(t, p, i, now) - now) / MINUTE));
   const bus = t.type !== 2 && t.type !== 4;
   let title = '';
@@ -2117,7 +2201,7 @@ function alertFor(key: AlertKey, t: TripData, p: Progress, st: WatchState, now: 
     title = line + '下一站就到';
     sub = bus ? '车快到了，记得招手' : '车快到了';
   } else if (key === 'arrive-here') {
-    title = line + '到站了';
+    title = line + '已到站';
     sub = at;
   } else if (key === 'getoff-lead' && st.dest !== null) {
     title = '还有 ' + (st.dest - p.reached) + ' 站下车';
@@ -2127,11 +2211,11 @@ function alertFor(key: AlertKey, t: TripData, p: Progress, st: WatchState, now: 
     title = '下一站下车';
     sub = toName + (bus ? ' · 记得按下车铃' : ' · 约 ' + mins(st.dest) + ' 分钟');
   } else {
-    title = '到站了，请下车';
+    title = '已到站，请下车';
     sub = toName;
   }
   if (!p.live) sub += ' · 按时刻表';
-  ring(t, title, sub, { v: 'trip', trip: t.trip, seq: t.stops[st.board].seq, dest: st.dest === null ? null : t.stops[st.dest].seq }, strong);
+  ring(t, title, sub, { v: 'trip', trip: t.trip, seq: t.stops[st.board].seq, dest: st.getoff && st.dest !== null ? t.stops[st.dest].seq : null }, strong);
 }
 
 /** The last word before a reminder ends without its stop: the trip was cancelled or AT no longer has it. */
@@ -2141,7 +2225,9 @@ function alertEnd(t: TripData, title: string, sub: string): void {
 }
 
 function ring(t: TripData, title: string, sub: string, target: View, strong: boolean): void {
-  showBanner(t, title, sub, target);
+  // The trip's own page already says it, and the banner would cover its header: there the sound and buzz are enough.
+  const v = view;
+  if (!(v.v === 'trip' && v.trip === t.trip && (v.dest !== null || urlOf(v) === urlOf(target)))) showBanner(t, title, sub, target);
   chime(strong ? 2 : 1);
   buzz(strong ? [240, 120, 240, 120, 240] : [200, 100, 200]);
   if (document.hidden) {
@@ -2261,16 +2347,7 @@ function paintWatchbar(): void {
     document.body.classList.remove('has-watch');
     return;
   }
-  let text = w.getoff && w.dest !== null ? '下车提醒中' : '到站提醒中';
-  const e = trips.get(w.trip);
-  const st = e ? stateOf(w, e.data) : null;
-  if (e && st) {
-    const now = Date.now() + e.skew;
-    const p = progress(e.data, now);
-    if (st.getoff && st.dest !== null && p.started && p.reached >= st.board) text += ' · 还有 ' + Math.max(0, st.dest - p.reached) + ' 站下车';
-    else if (st.arrive && p.started) text += st.board > p.reached ? ' · 车还有 ' + (st.board - p.reached) + ' 站' : ' · 车应该到了';
-    else if (st.arrive) text += ' · ' + soon(eta(e.data, p, st.board, now), now, '到');
-  }
+  const text = watchText(w);
   const href = urlOf({ v: 'trip', trip: w.trip, seq: w.board, dest: w.getoff ? w.dest : null });
   const link = watchbar.querySelector<HTMLAnchorElement>('.wb');
   if (link && link.dataset.trip === w.trip) {
@@ -2280,10 +2357,33 @@ function paintWatchbar(): void {
   } else {
     watchbar.innerHTML =
       '<a class="wb appear" data-trip="' + esc(w.trip) + '" href="' + esc(href) + '">' + chip(w.route, w.color) + '<span class="t" id="wb-text">' + esc(text) + '</span>' +
-      icon('chevron-right', 'chev') + '</a>';
+      icon('bell-ring', 'wb-bell') + icon('chevron-right', 'chev') + '</a>';
   }
   watchbar.hidden = false;
   document.body.classList.add('has-watch');
+}
+
+/** What the bar says while a reminder is on: how soon the vehicle gets to the stop, and on board, how far to get off. */
+function watchText(w: Watch): string {
+  const e = trips.get(w.trip);
+  const st = e ? stateOf(w, e.data) : null;
+  if (!e || !st) return w.getoff && w.dest !== null ? '下车提醒已开' : '到站提醒已开';
+  const t = e.data;
+  if (t.cancelled) return '这班车已取消';
+  const now = Date.now() + e.skew;
+  const p = progress(t, now);
+  const onBoard = p.started && p.reached >= st.board;
+  if (onBoard && st.getoff && st.dest !== null) {
+    const left = st.dest - p.reached;
+    return left > 0 ? '还有 ' + left + ' 站下车 · ' + soon(eta(t, p, st.dest, now), now, '') : '已到站，请下车';
+  }
+  const at = stopInfo(t.stops[st.board].id).name;
+  if (onBoard) return (p.at > st.board + 0.02 ? '已开走 · ' : '已到站 · ') + at;
+  const when = eta(t, p, st.board, now);
+  const m = Math.round((when - now) / MINUTE);
+  const time = m >= 60 ? clock(when) + ' ' : '约 ' + m + ' 分钟';
+  if (st.board === 0) return m <= 0 ? '即将发车 · ' + at : time + '从 ' + at + ' 发车';
+  return m <= 0 ? '即将到站 · ' + at : time + '到 ' + at;
 }
 
 /** While a route is being followed, the bar on other pages says where it is up to and leads back to it. */
@@ -3772,7 +3872,7 @@ document.addEventListener('click', (e) => {
   if (routeClick(target)) return;
   const pick = target.closest<HTMLElement>('[data-pick]');
   if (pick) {
-    pickDest(Number(pick.dataset.pick), false);
+    pickDest(Number(pick.dataset.pick));
     return;
   }
   if (target.closest('#b-main')) {
@@ -3826,9 +3926,15 @@ document.addEventListener('click', (e) => {
   else if (target.closest('#pick')) openPick();
   else if (target.closest('#edit')) openSheet('下车提醒', editBody());
   else if (target.closest('#getoff-on')) {
-    if (tripPage && tripPage.dest !== null) pickDest(tripPage.dest, true);
+    if (tripPage && tripPage.dest !== null) pickDest(tripPage.dest);
   } else if (target.closest('#getoff-off')) getoffOff();
-  else if (target.closest('#end') || target.closest('#done')) endRide();
+  else if (target.closest('#done')) endRide();
+  else if (target.closest('#undo')) {
+    const fn = undo;
+    undo = null;
+    toastEl.classList.remove('show');
+    fn?.();
+  }
 });
 
 document.addEventListener('keydown', (e) => {

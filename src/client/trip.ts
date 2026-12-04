@@ -113,6 +113,60 @@ export function span(count: number, bus: number, focus: number, before: number, 
   return { from, to };
 }
 
+/** A row of the line on a trip page: one stop, or the stops from a to b folded into one row. */
+export type Row = { i: number } | { a: number; b: number };
+
+/**
+ * The rows of the line on a trip page. The line page lists a few stops before the one to get on and a few after. A
+ * ride lists the same until the vehicle gets there, with the stops on to the one to get off folded; then, while more
+ * than six stops are left, the stop just passed, the next three and the last two; closer, the stops around the one to
+ * get off. The stops left out at either end fold into a row each. A new key means the rows should be drawn again.
+ */
+export function stripRows(count: number, p: Progress, board: number, dest: number): { key: string; focus: number; rows: Row[] } {
+  const rows: Row[] = [];
+  let lo = count;
+  let hi = -1;
+  const stops = (from: number, to: number) => {
+    for (let i = from; i <= to; i++) rows.push({ i });
+    lo = Math.min(lo, from);
+    hi = Math.max(hi, to);
+  };
+  let key: string;
+  if (dest < 0) {
+    const r = span(count, p.at, board, 7, 3);
+    stops(r.from, r.to);
+    key = 'line';
+  } else if (!p.started || p.reached < board) {
+    const r = span(count, p.at, board, 3, 2);
+    const to = Math.min(r.to, dest);
+    stops(r.from, to);
+    if (dest - to > 3) {
+      rows.push({ a: to + 1, b: dest - 2 });
+      stops(dest - 1, dest);
+    } else if (to < dest) stops(to + 1, dest);
+    key = 'wait';
+  } else if (dest - p.reached > 6) {
+    stops(p.reached, p.reached + 3);
+    rows.push({ a: p.reached + 4, b: dest - 2 });
+    stops(dest - 1, dest);
+    key = 'ride ' + p.reached;
+  } else {
+    const r = span(count, p.at, dest, 6, 2, board);
+    stops(r.from, r.to);
+    key = 'dest';
+  }
+  if (lo > 0) rows.unshift({ a: 0, b: lo - 1 });
+  if (hi < count - 1) rows.push({ a: hi + 1, b: count - 1 });
+  return { key, focus: dest < 0 ? board : dest, rows };
+}
+
+/** Minutes since AT last reported the vehicle, once it is on its way and that was over 3 minutes ago; else 0. */
+export function staleness(t: TripData, p: Progress, now: number): number {
+  const ts = t.live?.ts ?? null;
+  if (!p.live || !p.started || p.done || ts === null || now - ts <= 3 * MINUTE) return 0;
+  return Math.round((now - ts) / MINUTE);
+}
+
 export type AlertKey = 'depart-soon' | 'arrive-lead' | 'arrive-next' | 'arrive-here' | 'getoff-lead' | 'getoff-next' | 'getoff-here';
 
 /** A later reminder makes the earlier ones of its kind pointless. */
