@@ -1602,6 +1602,13 @@ function paintStop(): void {
     patchRows(box, [[b.missing ? 'missing' : 'err', '<p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p>']]);
     return;
   }
+  // A station's departures name their platforms, which come with the stop list. On a first visit the list can come
+  // after the departures, so the placeholder stays a few seconds for it instead of the platforms pushing in later.
+  const wait = 4000 - (Date.now() - b.fetched);
+  if (!ready && wait > 0 && data.departures.some((d) => d.stop !== data.id)) {
+    window.setTimeout(paintStop, wait);
+    return;
+  }
   // The departures come where their placeholder was; the notices go below them, and the line under the name leads
   // to them (one notice in a few words), so nothing already on the screen moves when they come. The lines a notice
   // names say so on their rows.
