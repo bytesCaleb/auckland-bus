@@ -4,6 +4,7 @@ import { boardAndDest, inAuckland, minutes, ordered, ridden, rides, stepsOf, typ
 import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
 import { IMPLIED, due, eta, finished, progress, staleness, stripRows, type AlertKey, type Progress, type Row, type TripData, type WatchState } from './trip';
 import { sky } from './weather';
+import { byLine, following, gist, heading, lineTags, noticeKind, tidyTitle, type Line } from './board';
 
 interface Departure {
   route: string;
@@ -214,17 +215,6 @@ const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const THEMES: Record<'band' | 'plain', [string, string]> = { band: ['#0e826b', '#0d4b40'], plain: ['#ffffff', '#1c1d20'] };
 const LIMITS = { arrive: 5, getoff: 3 };
 
-const EFFECT: Record<string, string> = {
-  NO_SERVICE: '暂停服务',
-  REDUCED_SERVICE: '班次减少',
-  SIGNIFICANT_DELAYS: '严重延误',
-  DETOUR: '绕行',
-  ADDITIONAL_SERVICE: '加开班次',
-  MODIFIED_SERVICE: '服务调整',
-  STOP_MOVED: '站点迁移',
-  ACCESSIBILITY_ISSUE: '无障碍设施受影响',
-};
-
 const CAUSE: Record<string, string> = {
   TECHNICAL_PROBLEM: '技术故障',
   STRIKE: '罢工',
@@ -434,7 +424,7 @@ function skeletonDeps(n: number): string {
   return '<div class="dep sk-row"><span class="chip sk-chip"></span><span class="dest"><span class="sk w60"></span><span class="sk w40"></span></span><span class="sk w48"></span></div>'.repeat(n);
 }
 
-/** The 全部 N 班车 row of a stop card while its departures load, so the card does not grow when they come. */
+/** The 全部 N 条线路 row of a stop card while its departures load, so the card does not grow when they come. */
 const SK_MORE = '<div class="more"><span class="sk w40"></span></div>';
 
 function skeletonRows(n: number): string {
@@ -446,11 +436,49 @@ function skeletonStrip(n: number): string {
   return '<span class="rail sk-rail"></span><ol>' + '<li class="sr"><span class="node"></span><span class="t"><span class="sk w60"></span></span></li>'.repeat(n) + '</ol>';
 }
 
-function skeletonCard(): string {
+function skeletonCard(code = ''): string {
   return (
     '<section class="card sc"><div class="sc-head"><span class="sk dot"></span><span class="t"><span class="sk w60"></span><span class="sk w40"></span></span></div>' +
-    '<div class="sc-deps">' + skeletonDeps(3) + SK_MORE + '</div></section>'
+    '<div class="sc-deps">' + skeletonFor(code).map((row) => row[1]).join('') + '</div></section>'
   );
+}
+
+/** How many lines each stop showed last time, kept on the phone, so its card keeps that size while it loads. */
+const LINES_KEY = 'akl-bus-lines';
+let lineCounts: Map<string, number> | null = null;
+
+function counts(): Map<string, number> {
+  if (!lineCounts) {
+    const kept = readJson<unknown>(LINES_KEY);
+    const pairs = Array.isArray(kept) ? kept.filter((x): x is [string, number] => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number') : [];
+    lineCounts = new Map(pairs);
+  }
+  return lineCounts;
+}
+
+function rememberLines(code: string, n: number): void {
+  const map = counts();
+  if (map.get(code) === n) return;
+  // The newest last; the oldest go once there are more than a hundred.
+  map.delete(code);
+  map.set(code, n);
+  for (const k of map.keys()) {
+    if (map.size <= 100) break;
+    map.delete(k);
+  }
+  write(LINES_KEY, JSON.stringify([...map]));
+}
+
+/**
+ * A stop card's rows while its departures load: as many lines as it showed last time, else a guess: four lines and
+ * 全部 N 条线路 for a station, three lines for a stop.
+ */
+function skeletonFor(code: string): Array<[string, string]> {
+  const n = counts().get(code) ?? (byCode.get(code)?.station ? 5 : 3);
+  const rows: Array<[string, string]> = [];
+  for (let i = 0; i < Math.max(1, Math.min(n, 4)); i++) rows.push(['s' + i, skeletonDeps(1)]);
+  if (n > 4) rows.push(['sm', SK_MORE]);
+  return rows;
 }
 
 /**
@@ -598,7 +626,7 @@ function afterStops(): void {
 function stopInfo(id: string): { name: string; gloss: string; code: string; platform: string } {
   const s = byId.get(id);
   const fallback = id.split('-')[0];
-  if (!s) return { name: '站牌 ' + fallback, gloss: '', code: fallback, platform: '' };
+  if (!s) return { name: '站号 ' + fallback, gloss: '', code: fallback, platform: '' };
   const top = s.parent >= 0 ? stops[s.parent] : s;
   return { name: top.name, gloss: s.gloss || top.gloss, code: s.code, platform: s.parent >= 0 ? s.platform : '' };
 }
@@ -659,34 +687,56 @@ function statusOf(d: Departure): string {
 function platformOf(stopId: string, viewed: string): string {
   if (stopId === viewed) return '';
   const s = byId.get(stopId);
-  return s && s.parent >= 0 && s.platform ? '站台 ' + esc(s.platform) : '';
+  return s && s.parent >= 0 && s.platform ? esc(s.platform) + ' 站台' : '';
 }
 
-function depRow(d: Departure, now: number, viewed: string, full: boolean): string {
+/** How soon a departure comes: 即将到站, minutes within the hour, else its time. */
+function etaHtml(d: Departure, now: number, pulse: boolean): string {
   const mins = Math.round((d.at - now) / MINUTE);
-  let when: string;
-  if (d.cancelled) when = '<span class="eta off">已取消</span>';
-  else if (mins <= 0) when = '<span class="eta soon">' + (d.first ? '即将发车' : '即将到站') + '</span>';
-  else if (mins < 60) when = '<span class="eta">' + (d.live ? '<i class="live"></i>' : '') + '<b>' + mins + '</b>分钟</span>';
-  else when = '<span class="eta"><b>' + clock(d.at) + '</b></span>';
+  if (mins <= 0) return '<span class="eta soon">' + (d.first ? '即将发车' : '即将到站') + '</span>';
+  if (mins < 60) return '<span class="eta">' + (d.live ? '<i class="live' + (pulse ? ' ping' : '') + '"></i>' : '') + '<b>' + mins + '</b>分钟</span>';
+  return '<span class="eta"><b>' + clock(d.at) + '</b></span>';
+}
+
+/**
+ * One line at a stop: where it goes and how its next departure is doing, that departure large and the one after it
+ * small, said to be cancelled when it is. A cancelled first one stays, in orange, beside when the next one that runs
+ * comes; the row opens the next one that runs.
+ */
+function lineRow(line: Line<Departure>, now: number, viewed: string, tag: string, pulse: boolean): string {
+  const first = line.deps[0];
+  const next = following(line);
+  const open = first.cancelled ? next : first;
   const bits: string[] = [];
-  const st = statusOf(d);
-  if (st) bits.push(st);
-  if (full) {
-    const time = d.cancelled ? clock(d.sched) : mins > 0 && mins < 60 ? clock(d.at) : '';
-    if (time) bits.push(time);
-    const pf = platformOf(d.stop, viewed);
-    if (pf) bits.push(pf);
-    if (d.via) bits.push('经 ' + esc(d.via));
+  if (tag) bits.push('<span class="dtag">' + icon('triangle-alert') + esc(tag) + '</span>');
+  bits.push(first.cancelled ? clock(first.sched) : statusOf(first));
+  const pf = platformOf(first.stop, viewed);
+  if (pf) bits.push(pf);
+  if (line.via) bits.push('经 ' + esc(line.via));
+  const after = first.cancelled ? next : line.deps[1];
+  let then = '';
+  if (after?.cancelled) then = '<span class="eta-next off">下一班已取消</span>';
+  else if (after) {
+    const mins = Math.round((after.at - now) / MINUTE);
+    then = '<span class="eta-next">下一班 ' + (mins <= 0 ? (after.first ? '即将发车' : '即将到站') : mins < 60 ? mins + ' 分钟' : clock(after.at)) + '</span>';
   }
-  // Each piece keeps to one line when it fits, so a long line breaks after a dot, not inside "经 Chapel Rd".
-  const note = bits.map((b, i) => '<span class="bit">' + b + (i < bits.length - 1 ? ' ·' : '') + '</span>').join(' ');
   const inner =
-    chip(d.route, d.color) +
-    '<span class="dest"><span class="to">往 ' + esc(d.dest) + '</span>' + (note ? '<span class="note">' + note + '</span>' : '') + '</span>' + when;
-  const cls = 'dep' + (d.cancelled ? ' cancelled' : '');
-  if (d.cancelled || !d.trip || typeof d.seq !== 'number') return '<div class="' + cls + '">' + inner + '</div>';
-  return '<a class="' + cls + '" href="/t/' + esc(d.trip) + '/' + d.seq + '">' + inner + '</a>';
+    chip(first.route, first.color) +
+    '<span class="dest"><span class="to">往 ' + esc(line.dest) + '</span><span class="note">' + bits.map((b) => '<span class="bit">' + b + '</span>').join('') + '</span></span>' +
+    '<span class="etas">' + (first.cancelled ? '<span class="eta off">已取消</span>' : etaHtml(first, now, pulse)) + then + '</span>';
+  const cls = 'dep' + (open ? '' : ' cancelled');
+  if (!open || !open.trip || typeof open.seq !== 'number') return '<div class="' + cls + '">' + inner + '</div>';
+  return '<a class="' + cls + '" href="/t/' + esc(open.trip) + '/' + open.seq + '">' + inner + '</a>';
+}
+
+/** A stop's lines as rows, keyed by line; on each card or page only the first live one pulses. */
+function lineRows(lines: Array<Line<Departure>>, data: Payload, now: number): Array<[string, string]> {
+  const tags = lineTags(data.notices);
+  const pulse = lines.findIndex((l) => {
+    const mins = Math.round((l.deps[0].at - now) / MINUTE);
+    return l.deps[0].live && !l.deps[0].cancelled && mins > 0 && mins < 60;
+  });
+  return lines.map((l, i): [string, string] => ['L' + l.key, lineRow(l, now, data.id, tags.get(l.route) ?? '', i === pulse)]);
 }
 
 // ---- navigation
@@ -825,39 +875,85 @@ function kindOf(s: Stop): string {
   return s.mode === 2 ? '火车站' : s.mode === 4 ? '码头' : '公交站';
 }
 
+/** A station's platforms ("A、B 站台"), or how many it has when they have no letters. */
+function platformsOf(s: Stop): string {
+  const codes = s.kids.map((k) => stops[k].platform).filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  if (codes.length > 1) return codes.join('、') + ' 站台';
+  return s.kids.length > 1 ? s.kids.length + ' 个站台' : '';
+}
+
+/** The grey line under a stop's name: its Chinese place name if known, then its number or its platforms. */
 function stopMeta(s: Stop, place = ''): string {
   const bits: string[] = [];
-  if (s.station && s.kids.length > 1) bits.push(kindOf(s) + ' · ' + s.kids.length + ' 个站台');
-  else if (s.station && s.kids.length === 1) bits.push('站牌 ' + stops[s.kids[0]].code);
-  else bits.push('站牌 ' + s.code);
-  if (s.parent >= 0 && s.platform) bits.push('站台 ' + s.platform);
   if (s.gloss && s.gloss !== place) bits.push(s.gloss);
+  if (s.station && s.kids.length === 1) bits.push('站号 ' + stops[s.kids[0]].code);
+  else if (s.station) bits.push(platformsOf(s) || kindOf(s));
+  else bits.push('站号 ' + s.code);
+  if (s.parent >= 0 && s.platform) bits.push(s.platform + ' 站台');
   return bits.join(' · ');
 }
 
-function cardMeta(s: Stop): string {
-  if (s.station) {
-    const platforms = s.kids.map((k) => stops[k].platform).filter(Boolean);
-    if (platforms.length > 1) return '站台 ' + platforms.join('、');
-    if (s.kids.length === 1) return '站牌 ' + stops[s.kids[0]].code;
-    return kindOf(s);
-  }
-  return '站牌 ' + s.code;
-}
-
-function stopRow(s: Stop, dist?: number, place = ''): string {
+/**
+ * A stop in a list. A twin (a stop whose name is in the list twice, usually the other side of the road) keeps its
+ * meta on one line, so where its buses go can be added at the end without moving anything.
+ */
+function stopRow(s: Stop, dist?: number, place = '', twin = false): string {
+  const meta = stopMeta(s, place);
   return (
     '<a class="row" href="/s/' + esc(s.code) + '"><span class="lead">' + icon(modeIcon(s.mode)) + '</span>' +
-    '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(stopMeta(s, place)) + '</span></span>' +
+    '<span class="t"><span class="nm">' + esc(s.name) + '</span>' +
+    (twin ? '<span class="meta one" data-dir="' + esc(s.code) + '" data-base="' + esc(meta) + '">' : '<span class="meta">') + esc(meta) + '</span></span>' +
     (dist === undefined ? '' : '<span class="dist">' + distance(dist) + '</span>') + icon('chevron-right', 'chev') + '</a>'
   );
 }
+
+/** The stops in a list that share their name with another one in it. */
+function twins(list: Stop[]): Set<string> {
+  const seen = new Map<string, number>();
+  for (const s of list) seen.set(s.name, (seen.get(s.name) ?? 0) + 1);
+  return new Set(list.filter((s) => (seen.get(s.name) ?? 0) > 1).map((s) => s.code));
+}
+
+/** Where a stop's buses mostly go, from departures fetched in the last few minutes; empty when not known. */
+function headingOf(code: string): string {
+  const b = boards.get(code);
+  return b?.data && Date.now() - b.fetched < 5 * MINUTE ? heading(upcoming(b, Date.now() + b.skew)) : '';
+}
+
+function fillDirection(code: string): void {
+  const to = headingOf(code);
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-dir]'))) {
+    if (el.dataset.dir !== code) continue;
+    const text = (el.dataset.base ?? '') + (to ? ' · 往 ' + to + ' 方向' : '');
+    if (el.textContent !== text) el.textContent = text;
+  }
+}
+
+/** Fills in where the twins in a list go, as far as it is known; returns the ones worth looking up. */
+function knownDirections(box: HTMLElement): string[] {
+  const missing: string[] = [];
+  for (const el of Array.from(box.querySelectorAll<HTMLElement>('[data-dir]'))) {
+    const code = el.dataset.dir ?? '';
+    fillDirection(code);
+    const b = boards.get(code);
+    // A stop looked up in the last few minutes is not asked again, whatever the answer was.
+    if (!headingOf(code) && !missing.includes(code) && !(b && (b.loading || Date.now() - b.tried < 5 * MINUTE))) missing.push(code);
+  }
+  return missing;
+}
+
+/** Looks up where the buses of up to 8 stops go, from their next departures, and fills each in as it comes. */
+function lookDirections(codes: string[]): void {
+  for (const code of codes.slice(0, 8)) void loadBoard(boardOf(code), false).then(() => fillDirection(code));
+}
+
+let lookTimer = 0;
 
 function placeRow(p: Place): string {
   const count = ready ? placeStops(stops, p).length : 0;
   return (
     '<a class="row" href="' + urlOf({ v: 'place', zh: p.zh }) + '"><span class="lead">' + icon(KIND_ICON[p.kind] ?? 'map-pin') + '</span>' +
-    '<span class="t"><span class="nm">' + esc(p.zh) + '</span><span class="meta">' + esc(p.en) + (count ? ' · ' + count + ' 个站' : '') + '</span></span>' +
+    '<span class="t"><span class="nm">' + esc(p.zh) + '</span><span class="meta">' + esc(p.en) + (count ? ' · ' + count + ' 站' : '') + '</span></span>' +
     icon('chevron-right', 'chev') + '</a>'
   );
 }
@@ -874,12 +970,12 @@ function startText(ms: number): string {
 }
 
 function noticeRow(n: Notice, where: string[] = []): string {
-  const title = n.zh?.title || n.en.title;
+  const title = n.zh?.title ? tidyTitle(n.zh.title, n.en.title) : n.en.title;
   const text = n.zh?.text || n.en.text;
   // Something not started yet says when it starts; something in effect, until when.
   const when = n.from && n.from > Date.now() ? startText(n.from) : n.until ? '至 ' + untilText(n.until) : '';
-  // The translated title already says what happened; the label is for notices still in English.
-  const tags = [where.join('、'), n.zh ? '' : EFFECT[n.effect], CAUSE[n.cause], when, n.count && n.count > 1 ? '共 ' + n.count + ' 次' : ''].filter(Boolean).join(' · ');
+  // The translated title already says what happened; the kind is for notices still in English.
+  const tags = [where.join('、'), n.zh ? '' : noticeKind(n), CAUSE[n.cause], when, n.count && n.count > 1 ? '共 ' + n.count + ' 次' : ''].filter(Boolean).join(' · ');
   const lines = (n.lines ?? []).map((l) => chip(l.route, l.color)).join('');
   const original = n.zh
     ? '<button type="button" class="link" data-original>英文原文</button><div class="original" hidden><p>' + esc(n.en.title) + '</p>' +
@@ -902,14 +998,14 @@ function renderHome(): void {
   root.innerHTML =
     '<header class="band" id="band"><div class="band-in"><div class="wx" id="wx"></div>' +
     '<label class="search">' + icon('search') +
-    '<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜站名、地名或站牌号" aria-label="搜站名、地名或站牌号">' +
+    '<input id="q" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="搜站名、地名或站号" aria-label="搜站名、地名或站号">' +
     '<button type="button" class="clear" id="clear" aria-label="清除" hidden>' + icon('x') + '</button></label>' +
     '<a class="band-btn" href="/n">' + icon('megaphone', 'n') + '<span>公告</span><i class="dot" id="ndot" hidden></i></a>' +
     '<button type="button" class="cancel" id="cancel">取消</button></div></header>' +
     '<div class="page"><div id="lists"><nav class="seg" role="tablist">' + segButton('near', '附近站点') + segButton('recent', '最近看过') + '</nav>' +
     '<section id="near"' + (seg === 'near' ? '' : ' hidden') + '><div id="near-head"></div><div id="near-body"></div></section><section id="recent"' +
     (seg === 'recent' ? '' : ' hidden') + '></section></div>' +
-    '<section id="results" hidden></section>' + credit(true) + '</div>';
+    '<section id="results" hidden></section></div>';
   const input = document.getElementById('q') as HTMLInputElement;
   const clear = document.getElementById('clear') as HTMLButtonElement;
   input.value = query;
@@ -974,6 +1070,7 @@ function setSeg(next: 'near' | 'recent'): void {
   const recent = document.getElementById('recent');
   if (near) near.hidden = next !== 'near';
   if (recent) recent.hidden = next !== 'recent';
+  // The recent stops' departures are fetched while their tab is open.
   if (next === 'recent') paintRecent();
 }
 
@@ -984,6 +1081,7 @@ function paintResults(): void {
   const q = query.trim();
   box.hidden = !q;
   lists.hidden = !!q;
+  window.clearTimeout(lookTimer);
   if (!q) {
     box.innerHTML = '';
     return;
@@ -994,8 +1092,12 @@ function paintResults(): void {
   }
   const found = search(stops, places, q);
   const spot = here;
-  const rows = [...found.places.map(placeRow), ...found.stops.map((s) => stopRow(s, spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined))];
+  const twin = twins(found.stops);
+  const rows = [...found.places.map(placeRow), ...found.stops.map((s) => stopRow(s, spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined, '', twin.has(s.code)))];
   box.innerHTML = '<div class="card">' + (rows.join('') || '<p class="empty">没有找到“' + esc(q) + '”</p>') + '</div>';
+  // Looked up once typing pauses, so a word half typed does not fetch the departures of stops nobody wants.
+  const missing = knownDirections(box);
+  if (missing.length) lookTimer = window.setTimeout(() => lookDirections(missing), 600);
 }
 
 function locateRow(text: string): string {
@@ -1060,7 +1162,7 @@ function paintNear(): void {
     const popular = POPULAR.map((zh) => places.find((p) => p.zh === zh)).filter((p): p is Place => !!p);
     html = locateRow('显示附近的站') + '<div class="gt">热门地点</div><div class="card">' + popular.map(placeRow).join('') + '</div>';
   } else if (!ready) {
-    html = Array.from({ length: b.kind === 'recent' ? b.codes.length : 3 }, skeletonCard).join('');
+    html = (b.kind === 'recent' ? b.codes : ['', '', '']).map((code) => skeletonCard(code)).join('');
   } else if (b.kind === 'recent') {
     top = b.codes.map((c) => ({ s: byCode.get(c) as Stop }));
     html = top.map((x) => stopCard(x.s, x.dist)).join('');
@@ -1068,87 +1170,104 @@ function paintNear(): void {
     const list = nearby(stops, b.lat, b.lon, 15);
     top = list.slice(0, 3).map((x) => ({ s: x.stop, dist: x.dist }));
     const rest = list.slice(3);
+    const twin = twins(list.map((x) => x.stop));
     html = list.length
       ? top.map((x) => stopCard(x.s, x.dist)).join('') +
-        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist)).join('') + '</div>' : '')
+        (rest.length ? '<div class="gt">更多附近站点</div><div class="card">' + rest.map((x) => stopRow(x.stop, x.dist, '', twin.has(x.stop.code))).join('') + '</div>' : '')
       : '<div class="card"><p class="empty">1.5 公里内没有站</p></div>';
   }
   homeCodes = top.map((x) => x.s.code);
   // Drawn again only when the stops listed change; their departures are brought up to date row by row.
-  if (setHtml(body, html)) {
-    let i = 0;
-    for (const el of Array.from(body.querySelectorAll<HTMLElement>('.sc[data-code]'))) {
-      const code = el.dataset.code ?? '';
-      if (shownCards.has(code)) continue;
-      shownCards.add(code);
-      el.style.setProperty('--i', String(i++));
-      el.classList.add('appear');
-    }
-  }
+  if (setHtml(body, html)) fadeIn(body, '');
   paintCards();
+  lookDirections(knownDirections(body));
   if (homeCodes.length) void refreshHome(false);
+}
+
+/** Cards drawn for the first time fade in one after another; a card drawn again does not. */
+function fadeIn(box: HTMLElement, prefix: string): void {
+  let i = 0;
+  for (const el of Array.from(box.querySelectorAll<HTMLElement>('.sc[data-code]'))) {
+    const key = prefix + (el.dataset.code ?? '');
+    if (shownCards.has(key)) continue;
+    shownCards.add(key);
+    el.style.setProperty('--i', String(i++));
+    el.classList.add('appear');
+  }
 }
 
 function stopCard(s: Stop, dist: number | undefined): string {
   return (
     '<section class="card sc" data-code="' + esc(s.code) + '"><a class="sc-head" href="/s/' + esc(s.code) + '">' + icon(modeIcon(s.mode)) +
-    '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(cardMeta(s) + (dist === undefined ? '' : ' · ' + distance(dist))) + '</span></span>' +
-    icon('chevron-right', 'chev') + '</a><div class="sc-deps" id="cd-' + esc(s.code) + '"></div></section>'
+    '<span class="t"><span class="nm">' + esc(s.name) + '</span><span class="meta">' + esc(stopMeta(s) + (dist === undefined ? '' : ' · ' + distance(dist))) + '</span></span>' +
+    icon('chevron-right', 'chev') + '</a><div class="sc-deps" data-deps="' + esc(s.code) + '"></div></section>'
   );
 }
 
-/** A stop card's rows: three departures and 全部 N 班车, or the same shapes while they load. */
+/** A stop card's rows: its first four lines and 全部 N 条线路, or the same shapes while they load. */
 function cardRows(code: string): Array<[string, string]> {
   const b = boards.get(code);
-  if (!b || (!b.data && !b.failed)) return [['s0', skeletonDeps(1)], ['s1', skeletonDeps(1)], ['s2', skeletonDeps(1)], ['sm', SK_MORE]];
+  if (!b || (!b.data && !b.failed)) return skeletonFor(code);
   const data = b.data;
   if (!data) return [['err', '<p class="empty small">' + (b.missing ? '找不到这个站' : '暂时取不到数据') + '</p>']];
   const now = Date.now() + b.skew;
-  const list = upcoming(b, now);
-  if (!list.length) return [['none', '<p class="empty small">接下来两小时没有车</p>']];
-  const rows: Array<[string, string]> = list.slice(0, 3).map((d, i) => [depKey(d, i), depRow(d, now, data.id, false)]);
-  if (list.length > 3) rows.push(['more', '<a class="more" href="/s/' + esc(code) + '"><span>全部 ' + list.length + ' 班车</span>' + icon('chevron-right', 'chev') + '</a>']);
+  const lines = byLine(upcoming(b, now));
+  rememberLines(code, lines.length);
+  if (!lines.length) return [['none', '<p class="empty small">接下来两小时没有车</p>']];
+  const rows = lineRows(lines.slice(0, 4), data, now);
+  if (lines.length > 4) rows.push(['more', '<a class="more" href="/s/' + esc(code) + '"><span>全部 ' + lines.length + ' 条线路</span>' + icon('chevron-right', 'chev') + '</a>']);
   return rows;
 }
 
-/** A departure's key in a list: its trip, or its place for one without. */
-function depKey(d: Departure, i: number): string {
-  return d.trip ? d.trip + ':' + d.seq : 'n' + i;
+function paintCard(code: string): void {
+  for (const box of Array.from(document.querySelectorAll<HTMLElement>('.sc-deps'))) if (box.dataset.deps === code) patchRows(box, cardRows(code));
 }
 
-function paintCard(code: string): void {
-  const box = document.getElementById('cd-' + code);
-  if (box) patchRows(box, cardRows(code));
+/** The stops drawn as cards on the home page: the nearby ones, and the recent ones while their tab is open. */
+let recentCards: string[] = [];
+
+function cardCodes(): string[] {
+  return [...new Set([...homeCodes, ...(view.v === 'home' && seg === 'recent' ? recentCards : [])])];
 }
 
 function paintCards(): void {
-  for (const code of homeCodes) paintCard(code);
+  for (const code of cardCodes()) paintCard(code);
 }
 
 async function refreshHome(manual: boolean): Promise<void> {
   await Promise.all(
-    homeCodes.map(async (code) => {
+    cardCodes().map(async (code) => {
       const b = boardOf(code);
       if (manual || !b.data || Date.now() - b.fetched > 20_000) await loadBoard(b, manual);
       paintCard(code);
+      fillDirection(code);
     }),
   );
   paintNoticeDot();
 }
 
+/** The stops looked at last: the first three as cards with their next departures, the rest as rows. */
 function paintRecent(): void {
   const box = document.getElementById('recent');
   if (!box) return;
   const codes = recentCodes();
+  let html: string;
   if (!ready && codes.length) {
-    box.innerHTML = '<div class="card">' + skeletonRows(Math.min(codes.length, 4)) + '</div>';
-    return;
+    recentCards = [];
+    html = codes.slice(0, 3).map((code) => skeletonCard(code)).join('') + (codes.length > 3 ? '<div class="card">' + skeletonRows(codes.length - 3) + '</div>' : '');
+  } else {
+    const spot = here;
+    const dist = (s: Stop) => (spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined);
+    const list = codes.map((c) => byCode.get(c)).filter((s): s is Stop => !!s);
+    const rest = list.slice(3);
+    recentCards = list.slice(0, 3).map((s) => s.code);
+    html = list.length
+      ? list.slice(0, 3).map((s) => stopCard(s, dist(s))).join('') + (rest.length ? '<div class="card">' + rest.map((s) => stopRow(s, dist(s))).join('') + '</div>' : '')
+      : '<div class="card"><p class="empty">还没有看过的站</p></div>';
   }
-  const spot = here;
-  const list = codes.map((c) => byCode.get(c)).filter((s): s is Stop => !!s);
-  box.innerHTML = list.length
-    ? '<div class="card">' + list.map((s) => stopRow(s, spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined)).join('') + '</div>'
-    : '<div class="card"><p class="empty">还没有看过的站</p></div>';
+  if (setHtml(box, html)) fadeIn(box, 'r');
+  paintCards();
+  if (seg === 'recent' && recentCards.length) void refreshHome(false);
 }
 
 function nearbyNotices(): Array<{ n: Notice; where: string[] }> {
@@ -1281,6 +1400,7 @@ function locate(auto: boolean): void {
         void loadWeather();
       }
       if (view.v === 'notices') void ensureHome().then(paintNoticeList);
+      if (view.v === 'place') paintPlace(view.zh);
       if (view.v === 'plans' || view.v === 'plan') void loadPlans(false);
     },
     (err) => {
@@ -1288,6 +1408,7 @@ function locate(auto: boolean): void {
       if (err.code === 1) write(GEO_KEY, '0');
       if (view.v === 'home') paintNear();
       if (view.v === 'notices') paintNoticeList();
+      if (view.v === 'place') paintPlace(view.zh);
       if (view.v === 'plans') paintPlans();
       else if (view.v === 'plan') afterPlans(view);
       if (!auto) toast(err.code === 1 ? (WECHAT ? '请允许微信使用位置' : '没有定位权限，可以直接搜索') : '定位没有成功，可以直接搜索');
@@ -1300,7 +1421,7 @@ function locate(auto: boolean): void {
 
 function renderNotices(): void {
   document.title = '公告 · ' + APP;
-  root.innerHTML = header('公告') + '<div class="page"><div id="n-head"></div><div id="n-body"></div>' + credit(false) + '</div>';
+  root.innerHTML = header('公告') + '<div class="page"><div id="n-head"></div><div id="n-body"></div><div id="n-wide"></div></div>';
   homeCodes = baseCodes(basis());
   paintNoticeList();
   if (!here && !locating && read(GEO_KEY) === '1') locate(true);
@@ -1315,35 +1436,38 @@ async function ensureHome(): Promise<void> {
 
 function paintNoticeList(): void {
   const body = document.getElementById('n-body');
-  if (!body) return;
+  const region = document.getElementById('n-wide');
+  if (!body || !region) return;
   const base = basis();
   // Each part is drawn again only when it changed, so a notice opened to read stays open.
   setHtml(document.getElementById('n-head'), nearHead(base));
-  let html: string;
-  if (!base) {
-    // Nothing to go on: what is happening across the region.
-    void loadWide();
-    const list = wide.list;
-    html =
-      locateRow('显示附近站点的通知') + '<div class="gt">全奥克兰</div><div class="card">' +
-      (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">近期没有火车和渡轮的停运或调整</p>' : wide.failed ? '<p class="empty">通知暂时取不到</p>' : skeletonRows(3)) +
-      '</div>';
-  } else {
+  let settled = true;
+  let near: string[] = [];
+  if (!base) setHtml(body, locateRow('显示附近站点的通知'));
+  else {
     const list = nearbyNotices();
-    const loading = !ready || homeCodes.some((c) => {
+    settled = ready && !homeCodes.some((c) => {
       const b = boards.get(c);
       return !b || (!b.data && !b.failed);
     });
+    near = list.map((x) => x.n.id);
     const none = base.kind === 'recent' ? '这几个站现在没有通知' : '附近站点现在没有通知';
-    html =
-      '<div class="card">' +
-      (list.length ? list.map((x) => noticeRow(x.n, x.where)).join('') : loading ? skeletonRows(3) : '<p class="empty">' + none + '</p>') +
-      '</div>';
+    setHtml(body, '<div class="card">' + (list.length ? list.map((x) => noticeRow(x.n, x.where)).join('') : settled ? '<p class="empty">' + none + '</p>' : skeletonRows(3)) + '</div>');
   }
-  setHtml(body, html);
+  // What is happening across the region comes under the notices near here once those are all in, so it never
+  // pushes them down.
+  if (!settled) return;
+  void loadWide();
+  const list = wide.list?.filter((n) => !near.includes(n.id));
+  const first = !region.dataset.html;
+  const html =
+    '<div class="gt">全奥克兰</div><div class="card">' +
+    (list ? list.map((n) => noticeRow(n)).join('') || '<p class="empty">近期没有火车和渡轮的停运或调整</p>' : wide.failed ? '<p class="empty">通知暂时取不到</p>' : skeletonRows(3)) +
+    '</div>';
+  if (setHtml(region, html) && first && base) region.classList.add('appear');
 }
 
-/** The notices of the whole region, for a phone that has not said where it is. */
+/** The notices of the whole region: trains, ferries and the bus changes across many routes. */
 let wide: { list: Notice[] | null; tried: number; failed: boolean } = { list: null, tried: 0, failed: false };
 let wideBusy = false;
 
@@ -1369,9 +1493,21 @@ async function loadWide(): Promise<void> {
 
 function renderPlace(zh: string): void {
   document.title = zh + ' · ' + APP;
-  root.innerHTML = header(esc(zh)) + '<section class="top"><div class="top-in"><p class="sub" id="sub"></p></div></section><div class="page"><section class="card" id="list"></section>' + credit(false) + '</div>';
+  root.innerHTML = header(esc(zh)) + '<section class="top"><div class="top-in"><p class="sub" id="sub"></p></div></section><div class="page"><section class="card" id="list"></section></div>';
+  // A phone that shares where it is gets the stops by distance however it came here. The list waits a moment for
+  // the position, so it is drawn once in that order instead of reordering under the finger.
+  placeWait = 0;
+  if (!here && (locating || read(GEO_KEY) === '1')) {
+    placeWait = Date.now() + 2500;
+    if (!locating) locate(true);
+    window.setTimeout(() => {
+      if (view.v === 'place' && view.zh === zh) paintPlace(zh);
+    }, 2600);
+  }
   paintPlace(zh);
 }
+
+let placeWait = 0;
 
 function paintPlace(zh: string): void {
   const p = places.find((x) => x.zh === zh);
@@ -1382,16 +1518,18 @@ function paintPlace(zh: string): void {
     box.innerHTML = '<p class="empty">没有找到这个地名</p>';
     return;
   }
-  if (!ready) {
+  if (!ready || (locating && Date.now() < placeWait)) {
     sub.textContent = p.en;
-    box.innerHTML = skeletonRows(6);
+    if (!box.querySelector('[data-k]')) box.innerHTML = skeletonRows(6);
     return;
   }
   const spot = here;
   const list = placeStops(stops, p).map((s) => ({ s, d: spot ? metres(spot.lat, spot.lon, s.lat, s.lon) : undefined }));
   if (spot) list.sort((a, b) => (a.d ?? 0) - (b.d ?? 0));
-  sub.textContent = p.en + ' · ' + list.length + ' 个站';
-  box.innerHTML = list.map((x) => stopRow(x.s, x.d, p.zh)).join('') || '<p class="empty">没有找到站</p>';
+  const twin = twins(list.map((x) => x.s));
+  sub.textContent = p.en + ' · ' + list.length + ' 站';
+  patchRows(box, list.length ? list.map((x): [string, string] => [x.s.code, stopRow(x.s, x.d, p.zh, twin.has(x.s.code))]) : [['none', '<p class="empty">没有找到站</p>']]);
+  lookDirections(knownDirections(box));
 }
 
 // ---- a stop
@@ -1399,10 +1537,13 @@ function paintPlace(zh: string): void {
 function renderStop(code: string): void {
   stopCode = code;
   remember(code);
+  // As many rows as the stop had last time; the departures' notices come below them.
+  const rows = Math.min(Math.max(counts().get(code) ?? 6, 1), 8);
   root.innerHTML =
     header('<span id="ttl-text"></span>', REFRESH) +
     '<section class="top"><div class="top-in subrow"><p class="sub one" id="sub"></p><button type="button" class="nlink" id="nlink" data-jump="notices" hidden></button></div></section>' +
-    '<div class="page"><div id="stop-body"><section class="card deps">' + skeletonDeps(6) + '</section></div>' + credit(false) + '</div>';
+    '<div class="page"><section class="card"><div class="dep-head"><span id="dep-n"><span class="sk"></span></span><span id="dep-upd"></span></div>' +
+    '<div id="deps">' + skeletonDeps(rows) + '</div></section><section class="card" id="notices" hidden></section></div>';
   paintStopHead();
   paintStop();
   void loadStop(false);
@@ -1430,7 +1571,7 @@ function paintStopHead(): void {
   const code = stopCode;
   if (!code) return;
   const s = byCode.get(code);
-  const title = s ? s.name : '站牌 ' + code;
+  const title = s ? s.name : '站号 ' + code;
   document.title = title + ' · ' + APP;
   setText('ttl-text', title);
   const sub = document.getElementById('sub');
@@ -1441,30 +1582,33 @@ function paintStopHead(): void {
     const p = stops[s.parent];
     bits.push('<a href="/s/' + esc(p.code) + '">' + esc(p.name) + '</a>');
   }
-  const data = boards.get(code)?.data;
-  if (data) bits.push(clock(data.now) + ' 更新');
-  sub.innerHTML = bits.map((b) => '<span class="nb">' + b + '</span>').join(' · ');
+  setHtml(sub, bits.map((b) => '<span class="nb">' + b + '</span>').join(' · '));
+}
+
+/** Sets a text that starts out as a placeholder bar. */
+function setLabel(id: string, text: string): void {
+  const el = document.getElementById(id);
+  if (el && (el.childElementCount || el.textContent !== text)) el.textContent = text;
 }
 
 function paintStop(): void {
   const b = boards.get(stopCode);
-  const body = document.getElementById('stop-body');
-  if (!b || !body) return;
+  const box = document.getElementById('deps');
+  if (!b || !box) return;
   const data = b.data;
   if (!data) {
-    if (b.failed) setHtml(body, '<section class="card deps"><p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p></section>');
+    if (!b.failed) return;
+    setLabel('dep-n', '');
+    patchRows(box, [[b.missing ? 'missing' : 'err', '<p class="empty">' + (b.missing ? '找不到这个站' : '暂时取不到数据<br><button type="button" class="link" data-retry>重试</button>') + '</p>']]);
     return;
   }
-  // The departures come where their placeholder was; the notices go below them, and the line under the name says how
-  // many there are and leads to them, so nothing already on the screen moves when they come.
-  if (!document.getElementById('deps')) {
-    body.innerHTML = '<section class="card deps" id="deps"></section><section class="card" id="notices" hidden></section>';
-    body.dataset.html = '';
-  }
+  // The departures come where their placeholder was; the notices go below them, and the line under the name leads
+  // to them (one notice in a few words), so nothing already on the screen moves when they come. The lines a notice
+  // names say so on their rows.
   const link = document.getElementById('nlink');
   if (link) {
     link.hidden = !data.notices.length;
-    setHtml(link, icon('triangle-alert') + '<span>' + data.notices.length + ' 条通知</span>');
+    setHtml(link, icon('triangle-alert') + '<span>' + esc(data.notices.length === 1 ? gist(data.notices[0]) : data.notices.length + ' 条通知') + '</span>');
   }
   const notices = document.getElementById('notices') as HTMLElement;
   const key = data.notices.map((n) => n.id + (n.zh ? '+' : '-')).join(',');
@@ -1475,11 +1619,11 @@ function paintStop(): void {
     notices.innerHTML = data.notices.map((n) => noticeRow(n)).join('');
   }
   const now = Date.now() + b.skew;
-  const list = upcoming(b, now);
-  patchRows(
-    document.getElementById('deps') as HTMLElement,
-    list.length ? list.map((d, i): [string, string] => [depKey(d, i), depRow(d, now, data.id, true)]) : [['none', '<p class="empty">接下来两小时没有车</p>']],
-  );
+  const lines = byLine(upcoming(b, now));
+  rememberLines(stopCode, lines.length);
+  setLabel('dep-n', lines.length ? lines.length + ' 条线路' : '');
+  setText('dep-upd', clock(data.now) + ' 更新');
+  patchRows(box, lines.length ? lineRows(lines, data, now) : [['none', '<p class="empty">接下来两小时没有车</p>']]);
 }
 
 // ---- a trip: waiting for it at a stop, or riding it to a stop

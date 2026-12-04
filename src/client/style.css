@@ -232,9 +232,12 @@ ol {
   overflow-wrap: break-word;
 }
 
-/* the teal band on the home page */
+/* the teal band on the home page, pinned at the top like the other pages' headers */
 
 .band {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   padding-top: env(safe-area-inset-top);
   background: var(--band);
   color: #fff;
@@ -501,12 +504,13 @@ ol {
   min-width: 0;
 }
 
-/* How many notices a stop has, on the line under its name; they are below its departures. */
+/* A stop's notices on the line under its name, one in a few words or how many; they are below its departures. */
 .nlink {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 60%;
   margin: -10px -4px;
   padding: 10px 4px;
   color: var(--hot-ink);
@@ -517,6 +521,13 @@ ol {
 .nlink .icon {
   width: 16px;
   height: 16px;
+}
+
+.nlink span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 #notices {
@@ -627,6 +638,13 @@ ol {
 
 #results {
   padding-top: 12px;
+}
+
+/* A stop that shares its name with another in the list: one line, so where its buses go can be added at its end. */
+.meta.one {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* cards and rows */
@@ -773,12 +791,42 @@ a.sc-head:active {
   background: var(--press);
 }
 
+/* An empty or failed card is one row tall, like the row it stands in for. */
+.sc-deps > .empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: max(60px, calc(var(--lh-eta) + var(--lh-s) + 16px));
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* The head of a stop's departures: how many lines, and when they were fetched. */
+.dep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 16px;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+  line-height: var(--lh-s);
+}
+
+.dep-head .sk {
+  width: 64px;
+}
+
+/* One line per route and destination: the sign and how its next departure is doing on the left, that departure
+   large and the one after it small on the right. Two lines each side at any text size, so a row is as tall loading
+   as loaded. */
 .dep {
   position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 60px;
+  min-height: max(60px, calc(var(--lh-eta) + var(--lh-s) + 16px));
   padding: 8px 16px;
   transition: background-color 150ms var(--ease);
 }
@@ -824,12 +872,32 @@ html.big .chip {
   color: var(--text-3);
   font-size: var(--fs-s);
   line-height: var(--lh-s);
-  overflow-wrap: break-word;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
+/* Each piece shows whole or not at all, so a line that is cut short never ends in a separator. */
 .note .bit {
   display: inline-block;
-  max-width: 100%;
+}
+
+.note .bit + .bit::before {
+  content: "·";
+  padding: 0 4px;
+  color: var(--text-3);
+}
+
+/* A notice of this stop names the line. */
+.dtag {
+  color: var(--hot-ink);
+}
+
+.dtag .icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 2px;
+  vertical-align: -2px;
 }
 
 .st-ok {
@@ -837,12 +905,19 @@ html.big .chip {
 }
 
 .st-late {
-  color: var(--hot-ink);
+  color: var(--text-2);
 }
 
 .dep.cancelled .to {
   color: var(--text-3);
   text-decoration: line-through;
+}
+
+.etas {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .eta {
@@ -871,8 +946,21 @@ html.big .chip {
 }
 
 .eta.off {
+  color: var(--hot-ink);
+  font-size: var(--fs-b);
+  font-weight: 500;
+  line-height: var(--lh-b);
+}
+
+.eta-next {
   color: var(--text-3);
-  font-size: var(--fs-m);
+  font-size: var(--fs-s);
+  line-height: var(--lh-s);
+  white-space: nowrap;
+}
+
+.eta-next.off {
+  color: var(--hot-ink);
 }
 
 .live {
@@ -908,6 +996,11 @@ html.big .chip {
     transform: scale(2.8);
     opacity: 0;
   }
+}
+
+/* Among departures only the first live one of a card pulses; the others keep a still dot. */
+.etas .live:not(.ping)::after {
+  content: none;
 }
 
 .more {
