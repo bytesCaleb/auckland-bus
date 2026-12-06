@@ -63,6 +63,6 @@ const html = (await readFile('src/client/index.html', 'utf8'))
   .replace('{{maplibre}}', '/' + mapDir);
 await writeFile('public/index.html', html);
 await writeFile('public/favicon.svg', favicon);
-await copyFile('src/client/apple-touch-icon.png', 'public/apple-touch-icon.png').catch(() => {});
+for (const f of ['apple-touch-icon.png', 'share.png', 'share-square.png']) await copyFile('src/client/' + f, 'public/' + f).catch(() => {});
 await writeFile('public/_headers', '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n');
 console.log('built', jsName, (js.length / 1024).toFixed(1) + ' KB', cssName, (css.length / 1024).toFixed(1) + ' KB');

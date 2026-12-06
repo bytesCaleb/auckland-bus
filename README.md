@@ -77,7 +77,8 @@ a Telegram chat (without them nothing is sent). `AT_BASE`, a plain variable, poi
 when trying it with `wrangler dev`. `wrangler.toml` names this site's KV namespace and custom domain: create your
 own namespace with `npx wrangler kv namespace create NOTICES` and put its id there, and change the route to your
 domain or set `workers_dev = true`. Change the contact address that requests to Transitous carry
-(`src/worker/index.ts`) and the one shown on the page (`src/client/app.ts`).
+(`src/worker/index.ts`) and the one shown on the page (`src/client/app.ts`), and the site's address in the tags for
+shared links in `src/client/index.html` (their pictures are `src/client/share.png` and `share-square.png`).
 
 Workers Logs are off in `wrangler.toml`: they would keep every request for seven days, with its URL (where a route
 search starts and ends) and the visitor's IP. The site keeps nothing about the people using it; what a phone
