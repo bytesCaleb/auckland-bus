@@ -31,6 +31,8 @@ export interface TripData {
   cancelled: boolean;
   /** False when AT's live feed did not answer, so a missing report says nothing about the vehicle. */
   feed?: boolean;
+  /** True while the site leaves AT alone after AT turned its calls away: the times are the timetable's. */
+  paused?: boolean;
   /** Kept on the phone: the delay last reported, which shifts the timetable while no report comes in. */
   hint?: number;
 }

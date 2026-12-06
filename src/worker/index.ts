@@ -1,15 +1,25 @@
 import { candidates, merge, parseRoutes, parseStopTrips, parseTripUpdates, type RouteInfo, type StopTrip, type TripUpdate } from './departures';
 import { citywide, fnv, parseAlerts, protect, relevant, splitLines, unprotect, type Alert } from './notices';
 import { parsePlaces, parsePlans, parseWalk } from './plans';
+import { refusal, type Refusal } from './quota';
 import { local, ymd } from './time';
 import { parseStopTimes, parseTrip, tripView } from './trips';
+import { Usage, type UsageReport } from './usage';
 import { AUCKLAND, inAuckland } from '../client/plan';
+
+export { Usage };
 
 export interface Env {
   ASSETS: Fetcher;
   NOTICES: KVNamespace;
   AT_KEY: string;
   DEEPL_KEY?: string;
+  /** Counts the calls to AT and tells the maintainer on Telegram (usage.ts). */
+  USAGE?: DurableObjectNamespace;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+  /** Another address in place of AT's, for trying the worker against a stand-in. */
+  AT_BASE?: string;
 }
 
 const AT = 'https://api.at.govt.nz';
@@ -24,11 +34,20 @@ class Busy extends Error {}
 /** After Transitous says "too many", this copy of the worker leaves it alone for a minute. */
 let busyUntil = 0;
 
+/** The site's own address, which the copies of AT's answers in Cloudflare's cache are kept under. */
+let origin = '';
+/** Calls that reached AT and have not been handed to the Usage object yet, and a refusal from AT to hand over. */
+let unreported = 0;
+let refused: Refusal | null = null;
+/** Until when AT is left alone after turning calls away; kept here and, for the other copies, in the cache. */
+let pausedUntil = 0;
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (request.method !== 'GET') return json({ error: 'method' }, 405);
+    origin = url.origin;
     try {
       if (url.pathname === '/api/stops') return await stops(env);
       if (url.pathname === '/api/departures') return await departures(url, env, ctx);
@@ -39,19 +58,73 @@ export default {
       return json({ error: 'not found' }, 404);
     } catch (err) {
       if (err instanceof Busy) return json({ error: 'busy' }, 503);
+      // AT is being left alone and what was asked for is not in the cache: the phone says live times are paused.
+      if (pausedUntil > Date.now()) return json({ error: 'paused' }, 503);
       console.error('api', url.pathname, err instanceof Error ? err.message : String(err));
       return json({ error: 'upstream' }, 502);
+    } finally {
+      report(env, ctx);
     }
   },
 } satisfies ExportedHandler<Env>;
 
-/** A call to Auckland Transport, cached at Cloudflare by URL so everyone shares it (the quota is 35,000 calls a week). */
-function at(env: Env, path: string, ttl: number): Promise<Response> {
-  return fetch(AT + path, {
+/**
+ * A call to Auckland Transport, its answer kept in Cloudflare's cache for ttl seconds so everyone shares it (the quota
+ * is 35,000 calls a week); a "not found" is kept five minutes. Only the calls that reach AT are counted. While AT is
+ * being left alone, what is in the cache is still served and anything else fails.
+ */
+async function at(env: Env, path: string, ttl: number): Promise<Response> {
+  const key = new Request(origin + '/_at' + path);
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  if (await paused()) return new Response('paused', { status: 503 });
+  unreported++;
+  const res = await fetch((env.AT_BASE ?? AT) + path, {
     headers: { 'Ocp-Apim-Subscription-Key': env.AT_KEY, Accept: 'application/json' },
-    cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': ttl, '404': 300, '500-599': -1 } },
     signal: AbortSignal.timeout(10_000),
   });
+  if (res.ok || res.status === 404) {
+    const headers = { 'content-type': res.headers.get('content-type') ?? 'application/json', 'cache-control': 'public, max-age=' + (res.ok ? ttl : 300) };
+    await caches.default.put(key, new Response(res.clone().body, { status: res.status, headers }));
+    return res;
+  }
+  const r = refusal(res.status, await res.clone().text(), Date.now());
+  if (r) await pause(r);
+  return res;
+}
+
+function pauseKey(): Request {
+  return new Request(origin + '/_at/paused');
+}
+
+async function paused(): Promise<boolean> {
+  const now = Date.now();
+  if (pausedUntil > now) return true;
+  const hit = await caches.default.match(pauseKey());
+  const until = hit ? Number(await hit.text()) : 0;
+  if (until > now) pausedUntil = until;
+  return until > now;
+}
+
+/** Leaves AT alone until it said it would take calls again, in this copy of the worker and in the cache for the rest. */
+async function pause(r: Refusal): Promise<void> {
+  pausedUntil = r.until;
+  refused = r;
+  const seconds = Math.max(1, Math.ceil((r.until - Date.now()) / 1000));
+  await caches.default.put(pauseKey(), new Response(String(r.until), { headers: { 'cache-control': 'public, max-age=' + seconds } }));
+}
+
+/** Hands this copy's count, and AT's refusal if there was one, to the Usage object once the answer has gone. */
+function report(env: Env, ctx: ExecutionContext): void {
+  if (!env.USAGE || (!unreported && !refused)) return;
+  const body: UsageReport = { calls: unreported, refusal: refused };
+  unreported = 0;
+  refused = null;
+  const usage = env.USAGE.get(env.USAGE.idFromName('at'));
+  ctx.waitUntil(usage.fetch('https://usage/', { method: 'POST', body: JSON.stringify(body) }).then(
+    () => undefined,
+    () => undefined,
+  ));
 }
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -81,7 +154,8 @@ async function departures(url: URL, env: Env, ctx: ExecutionContext): Promise<Re
   if (!/^\d{1,6}$/.test(code) || (id && !/^[\w-]{1,40}$/.test(id))) return json({ error: 'bad request' }, 400);
   const key = new Request(url.origin + '/api/departures?code=' + code + '&id=' + id);
   const hit = await caches.default.match(key);
-  // Shared at the edge for 15 seconds; phones are told not to keep it (Cloudflare stretches a cached max-age to hours).
+  // Shared at the edge for 30 seconds; phones are told not to keep it (Cloudflare stretches a cached max-age to hours).
+  // AT's vehicles report about every half minute, so asking more often mostly brings back the same answer.
   if (hit) return json(fresh(await hit.text()));
 
   const now = Date.now();
@@ -119,8 +193,9 @@ async function departures(url: URL, env: Env, ctx: ExecutionContext): Promise<Re
       en: { title: n.header, text: n.desc },
       zh: chinese[i],
     })),
+    ...(pausedUntil > now ? { paused: true } : {}),
   });
-  ctx.waitUntil(caches.default.put(key, json(body, 200, { 'cache-control': 'public, max-age=15' })));
+  ctx.waitUntil(caches.default.put(key, json(body, 200, { 'cache-control': 'public, max-age=30' })));
   return json(body);
 }
 
@@ -235,7 +310,7 @@ async function places(url: URL, ctx: ExecutionContext): Promise<Response> {
 
 /**
  * One trip for the line and ride pages: its stops and timetable (the same all day, cached for hours) and AT's latest
- * report of where it is. Shared at the edge for 15 seconds, like departures.
+ * report of where it is. Shared at the edge for 30 seconds, like departures.
  */
 async function trip(url: URL, env: Env, ctx: ExecutionContext): Promise<Response> {
   const id = url.searchParams.get('id') ?? '';
@@ -254,9 +329,10 @@ async function trip(url: URL, env: Env, ctx: ExecutionContext): Promise<Response
   const times = parseStopTimes(await timesRes.json());
   if (!info || times.length < 2) return json({ error: 'unknown trip' }, 404);
   const [routes, updates] = await Promise.all([routesOf(env), tripUpdates(env, [id])]);
-  const body = JSON.stringify(tripView(id, info, times, updates?.get(id) ?? null, routes, now, updates !== null));
+  const view = tripView(id, info, times, updates?.get(id) ?? null, routes, now, updates !== null);
+  const body = JSON.stringify(pausedUntil > now ? { ...view, paused: true } : view);
   // Without the live feed the answer is not worth sharing: the next phone asks AT again.
-  if (updates) ctx.waitUntil(caches.default.put(key, json(body, 200, { 'cache-control': 'public, max-age=15' })));
+  if (updates) ctx.waitUntil(caches.default.put(key, json(body, 200, { 'cache-control': 'public, max-age=30' })));
   return json(body);
 }
 
@@ -294,12 +370,16 @@ async function routesOf(env: Env): Promise<Map<string, RouteInfo>> {
   }
 }
 
-/** Live updates for just these trips; null when AT did not answer. Without them the page still shows the timetable. */
+/**
+ * Live updates for just these trips; null when AT did not answer. Without them the page still shows the timetable.
+ * The answers built from them are shared for 30 seconds; this keeps only a burst of the same question together.
+ */
 async function tripUpdates(env: Env, trips: string[]): Promise<Map<string, TripUpdate> | null> {
   const ids = [...new Set(trips)].slice(0, 60);
   if (!ids.length) return new Map();
+  if (pausedUntil > Date.now()) return null;
   try {
-    const res = await at(env, '/realtime/legacy/tripupdates?tripid=' + ids.map(encodeURIComponent).join(','), 15);
+    const res = await at(env, '/realtime/legacy/tripupdates?tripid=' + ids.map(encodeURIComponent).join(','), 5);
     if (!res.ok) throw new Upstream('tripupdates ' + res.status);
     return parseTripUpdates(await res.json());
   } catch (err) {

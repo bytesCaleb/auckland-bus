@@ -41,6 +41,7 @@ interface Payload {
   id: string;
   departures: Departure[];
   notices: Notice[];
+  paused?: boolean;
 }
 
 type View =
@@ -427,6 +428,24 @@ function toast(text: string): void {
   toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 2600);
 }
 
+let pausedSaid = false;
+
+/** AT turned the site's calls away for now: said once while the page is open; the times shown are the timetable's. */
+function notePaused(): void {
+  if (pausedSaid) return;
+  pausedSaid = true;
+  toast(tr('实时数据暂时停用，先按时刻表显示'));
+}
+
+/** A 503 from the site that means AT is being left alone, not that the connection failed. */
+async function pausedAnswer(res: Response): Promise<boolean> {
+  if (res.status !== 503) return false;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (body?.error !== 'paused') return false;
+  notePaused();
+  return true;
+}
+
 function skeletonDeps(n: number): string {
   return '<div class="dep sk-row"><span class="chip sk-chip"></span><span class="dest"><span class="sk w60"></span><span class="sk w40"></span></span><span class="sk w48"></span></div>'.repeat(n);
 }
@@ -658,8 +677,13 @@ async function loadBoard(b: Board, manual: boolean): Promise<void> {
       b.failed = true;
       return;
     }
+    if (await pausedAnswer(res)) {
+      b.failed = true;
+      return;
+    }
     if (!res.ok) throw new Error(String(res.status));
     const data = (await res.json()) as Payload;
+    if (data.paused) notePaused();
     b.data = data;
     b.skew = data.now - Date.now();
     b.fetched = Date.now();
@@ -1786,8 +1810,14 @@ async function loadTrip(id: string, manual: boolean): Promise<void> {
       else tripFailed.set(id, Date.now());
       return;
     }
+    if (await pausedAnswer(res)) {
+      tripFailed.set(id, Date.now());
+      if (tripPage?.trip === id && !trips.has(id)) tripMessage(tr('暂时取不到这班车的数据'));
+      return;
+    }
     if (!res.ok) throw new Error(String(res.status));
     const data = (await res.json()) as TripData;
+    if (data.paused) notePaused();
     tripMisses.delete(id);
     const held = trips.get(id)?.data;
     // No report this time, because AT's feed did not answer or had nothing new: keep the last real one for a while
@@ -2092,8 +2122,10 @@ function paintStrip(t: TripData, p: Progress, board: number, dest: number, fetch
     's-upd',
     t.cancelled
       ? tr('已取消')
-      : !p.live
-        ? tr('按时刻表')
+      : t.paused
+        ? tr('实时数据暂停')
+        : !p.live
+          ? tr('按时刻表')
         : reported && now - reported > 3 * MINUTE
           ? tr('{time} 的位置', { time: clock(reported) })
           : tr('{time} 更新', { time: clock(fetched) }),

@@ -1,5 +1,6 @@
 # Auckland bus: a Chinese page for Auckland Transport's live departures, at bus.sawdustmath.com.
-# Secrets: AT_KEY (Auckland Transport subscription key) and DEEPL_KEY. KV: NOTICES holds notices in Chinese.
+# Secrets: AT_KEY (Auckland Transport subscription key) and DEEPL_KEY; TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, if set,
+# are where the Usage object warns about AT's weekly quota. KV: NOTICES holds notices in Chinese.
 name = "auckland-bus"
 main = "src/worker/index.ts"
 compatibility_date = "2025-11-01"
@@ -15,6 +16,15 @@ run_worker_first = ["/api/*"]
 [[kv_namespaces]]
 binding = "NOTICES"
 id = "4b6913c3701e4e048f9bbe74faadd382"
+
+# One object counts the calls to AT (src/worker/usage.ts). SQLite-backed, which the free plan allows.
+[[durable_objects.bindings]]
+name = "USAGE"
+class_name = "Usage"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Usage"]
 
 [observability]
 # Off: Workers Logs kept every request for seven days with its URL (a route search's start and end) and the

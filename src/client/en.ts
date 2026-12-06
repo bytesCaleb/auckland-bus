@@ -166,6 +166,8 @@ export const EN: Record<string, string> = {
   '定位': 'Locate',
   '定位没有成功，可以直接搜索': "Couldn't find your location. Try searching instead",
   '实时公交': 'Live',
+  '实时数据暂停': 'Live times paused',
+  '实时数据暂时停用，先按时刻表显示': 'Live times are paused for now. Showing the timetable',
   '家': 'Home',
   '导航': 'Navigation',
   '导航中': 'Navigating',

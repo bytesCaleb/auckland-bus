@@ -15,11 +15,23 @@ import { boardAndDest, choices, cost, decodeLine, inAuckland, oneFirst, ordered,
 import { sky } from '../src/client/weather';
 import { EN } from '../src/client/en';
 import { fill, phoneLang, setLang } from '../src/client/i18n';
+import { lastWeek, refusal, refusalText, weekTotal } from '../src/worker/quota';
+import { Usage, type UsageStorage } from '../src/worker/usage';
 
 let failed = 0;
 function check(name: string, fn: () => void): void {
   try {
     fn();
+    console.log('ok    ' + name);
+  } catch (err) {
+    failed++;
+    console.log('FAIL  ' + name + '\n      ' + (err instanceof Error ? err.message : String(err)));
+  }
+}
+
+async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
     console.log('ok    ' + name);
   } catch (err) {
     failed++;
@@ -657,6 +669,84 @@ check('外观 set to 深色 uses the same colours as a phone set to dark', () =>
   const phone = block(':root:not([data-theme="light"]) {');
   assert.ok(phone.length > 200);
   assert.equal(block(':root[data-theme="dark"] {'), phone);
+});
+
+check('AT turning calls away: a used-up week, too many at once, a key it does not take', () => {
+  const t = Date.UTC(2026, 11, 7, 1, 0);
+  const min = 60_000;
+  assert.deepEqual(
+    refusal(403, '{ "statusCode": 403, "message": "Out of call volume quota. Quota will be replenished in 2.10:31:59." }', t),
+    { kind: 'quota', until: t + (((2 * 24 + 10) * 60 + 31) * 60 + 59) * 1000 },
+  );
+  assert.deepEqual(refusal(403, 'Out of call volume quota. Quota will be replenished in 00:05:00.', t), { kind: 'quota', until: t + 5 * min });
+  assert.deepEqual(refusal(403, 'Out of call volume quota.', t), { kind: 'quota', until: t + 15 * min });
+  assert.deepEqual(refusal(429, '{ "statusCode": 429, "message": "Rate limit is exceeded. Try again in 12 seconds." }', t), { kind: 'rate', until: t + 12_000 });
+  assert.deepEqual(refusal(401, 'Access denied due to invalid subscription key.', t), { kind: 'key', until: t + 30 * min });
+  assert.equal(refusal(200, '', t), null);
+  assert.equal(refusal(404, 'not found', t), null);
+  assert.equal(refusal(500, 'Out of call volume quota', t), null);
+  assert.match(refusalText({ kind: 'quota', until: Date.UTC(2026, 11, 9, 1, 30) }), /12 月 9 日 14:30 恢复/);
+});
+
+check('the week the calls count in: seven Auckland dates, also on the day daylight saving starts', () => {
+  assert.deepEqual(lastWeek(Date.UTC(2026, 8, 27, 11, 30)), ['2026-09-28', '2026-09-27', '2026-09-26', '2026-09-25', '2026-09-24', '2026-09-23', '2026-09-22']);
+  const week = lastWeek(Date.UTC(2026, 11, 6, 21));
+  assert.deepEqual([week[0], week[6]], ['2026-12-07', '2026-12-01']);
+  assert.equal(weekTotal({ '2026-12-07': 3, '2026-12-01': 4, '2026-11-30': 100 }, week), 7);
+});
+
+class FakeStorage implements UsageStorage {
+  m = new Map<string, unknown>();
+  async get(k: string | string[]): Promise<any> {
+    return Array.isArray(k) ? new Map(k.filter((x) => this.m.has(x)).map((x) => [x, this.m.get(x)])) : this.m.get(k);
+  }
+  async put(k: string, v: unknown): Promise<void> {
+    this.m.set(k, v);
+  }
+  async delete(keys: string[]): Promise<number> {
+    return keys.filter((k) => this.m.delete(k)).length;
+  }
+  async list(o: { prefix: string }): Promise<Map<string, unknown>> {
+    return new Map([...this.m].filter(([k]) => k.startsWith(o.prefix)));
+  }
+}
+
+await checkAsync('usage: counted by day, a warning once past half the week, a refused week said once in six hours', async () => {
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    sent.push(JSON.parse(String(init?.body)).text);
+    return new Response('{}');
+  }) as typeof fetch;
+  try {
+    const storage = new FakeStorage();
+    storage.m.set('d:2026-12-01', 10_000);
+    storage.m.set('d:2026-11-30', 9_000);
+    const usage = new Usage({ storage }, { TELEGRAM_BOT_TOKEN: 'token', TELEGRAM_CHAT_ID: '1' });
+    const t = Date.UTC(2026, 11, 6, 21);
+    assert.equal(await usage.add({ calls: 7_000 }, t), 17_000);
+    assert.equal(sent.length, 0);
+    assert.equal(await usage.add({ calls: 500 }, t), 17_500);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /17,500 次/);
+    await usage.add({ calls: 2_000 }, t);
+    assert.equal(sent.length, 1);
+    assert.equal(storage.m.get('d:2026-12-07'), 9_500);
+    // A week on, the old days are gone and the warning is armed again.
+    const later = t + 7 * 86_400_000;
+    assert.equal(await usage.add({ calls: 1 }, later), 1);
+    assert.equal(storage.m.get('warned'), false);
+    assert.deepEqual([...storage.m.keys()].filter((k) => k.startsWith('d:')), ['d:2026-12-14']);
+    // Too many at once is not said; a used-up week is, once.
+    await usage.add({ calls: 1, refusal: { kind: 'rate', until: later + 12_000 } }, later);
+    assert.equal(sent.length, 1);
+    await usage.add({ calls: 1, refusal: { kind: 'quota', until: later + 86_400_000 } }, later);
+    await usage.add({ calls: 0, refusal: { kind: 'quota', until: later + 86_400_000 } }, later + 3_600_000);
+    assert.equal(sent.length, 2);
+    assert.match(sent[1], /额度用完/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 if (failed) {

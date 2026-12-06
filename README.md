@@ -15,9 +15,9 @@ wrote them.
 
 - `src/worker/`: the API. `/api/stops` passes AT's stop list straight through (cached 12 hours at the edge; parsing
   it there would overrun the free plan's CPU time, so the phone does). `/api/departures?code=&id=` merges the stop's
-  timetable with live trip updates and the notices that affect it, shared for 15 seconds between everyone looking
+  timetable with live trip updates and the notices that affect it, shared for 30 seconds between everyone looking
   at the same stop. `/api/trip?id=` gives one trip's stops with timetable times (cached for hours) and the latest stop
-  AT reports for it, also shared for 15 seconds. `/api/notices` lists what is happening across the region: trains and
+  AT reports for it, also shared for 30 seconds. `/api/notices` lists what is happening across the region: trains and
   ferries, and the bus changes AT itself calls Multiple Routes, in effect or starting within a week, the same title
   for the same lines once, shared for five minutes. Each notice goes through DeepL once, a line at a time with street
   and stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
@@ -25,6 +25,13 @@ wrote them.
   `/api/places?q=&lang=` finds addresses and places by name through Transitous, in Chinese (or with `lang=en`, in
   English) where OpenStreetMap has it, kept a day. Requests to Transitous name the app and a contact address, as its
   usage policy asks.
+- AT's quota, 35,000 calls a week: every call to AT goes through Cloudflare's cache (`at()` in
+  `src/worker/index.ts`), and the ones that reach AT are counted by one Durable Object (`src/worker/usage.ts`), which
+  keeps a total for each of the last seven days in Auckland time and nothing else. When the seven days pass half the
+  quota it sends one Telegram message, and sends another only after the total has fallen under 40%. When AT turns
+  calls away (the week used up, or the key refused) the worker leaves AT alone until the time AT gives, still serves
+  what is in the cache, and the pages show the timetable and say live times are paused; Telegram hears of it once in
+  six hours. Too many calls at once (a 429) only pauses for the seconds AT asks.
 - `src/client/`: the page, plain TypeScript, built by `scripts/build.mjs` into `public/` (not in git) with the
   Lucide icons inlined. The page's words are written in Chinese in the code; `i18n.ts` picks the language and the
   look, and looks each text up in `en.ts` for the English page (`npm run check` fails if a text has no English).
@@ -59,14 +66,17 @@ screen. Save the stop list once and point `STOPS` at it:
 ## Your own copy
 
 Secrets (`wrangler secret put`): `AT_KEY` (Auckland Transport's developer portal, product Public Transport Dev,
-35,000 calls a week) and `DEEPL_KEY`. `wrangler.toml` names this site's KV namespace and custom domain: create your
+35,000 calls a week) and `DEEPL_KEY`; `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` if the quota warnings should go to
+a Telegram chat (without them nothing is sent). `AT_BASE`, a plain variable, points the worker at a stand-in for AT
+when trying it with `wrangler dev`. `wrangler.toml` names this site's KV namespace and custom domain: create your
 own namespace with `npx wrangler kv namespace create NOTICES` and put its id there, and change the route to your
 domain or set `workers_dev = true`. Change the contact address that requests to Transitous carry
 (`src/worker/index.ts`) and the one shown on the page (`src/client/app.ts`).
 
 Workers Logs are off in `wrangler.toml`: they would keep every request for seven days, with its URL (where a route
 search starts and ends) and the visitor's IP. The site keeps nothing about the people using it; what a phone
-remembers (recent stops, saved places, settings, its last position) stays in that phone's browser.
+remembers (recent stops, saved places, settings, its last position) stays in that phone's browser. The only count it
+keeps is of its own calls to AT, a number a day.
 
 ## Data and credits
 
