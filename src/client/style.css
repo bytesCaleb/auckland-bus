@@ -474,6 +474,15 @@ ol {
   color: var(--text-2);
 }
 
+/* 收藏: the star fills when this stop or line is kept. */
+.nav-btn.star.on {
+  color: var(--led);
+}
+
+.nav-btn.star.on .icon {
+  fill: currentColor;
+}
+
 .nav-btn.busy .icon {
   animation: spin 0.9s linear infinite;
 }
@@ -814,7 +823,8 @@ a.item:active,
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 60px;
+  /* As tall as a name and a line under it, so the placeholder a card starts as is the card's own height. */
+  min-height: max(60px, calc(var(--lh-l) + var(--lh-s) + 16px));
   padding: 8px 12px 8px 16px;
   transition: background-color 150ms var(--ease);
 }
@@ -924,6 +934,11 @@ html.big .chip {
   display: inline-block;
 }
 
+/* The first piece alone may be too long (a kept line's stop name): it is cut with "…" rather than clipped. */
+.note .bit:first-child {
+  display: inline;
+}
+
 .note .bit + .bit::before {
   content: "·";
   padding: 0 4px;
@@ -1007,6 +1022,12 @@ html.big .chip {
 }
 
 .eta-next.off {
+  color: var(--hot-ink);
+}
+
+/* 末班车: the last one of its line today, under a row's time and on the line page. */
+.eta-next.last,
+.top .sub2.hot {
   color: var(--hot-ink);
 }
 

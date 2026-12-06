@@ -1,6 +1,6 @@
 // A stop's timetable (GTFS v3 stoptrips) merged with live trip updates into the departures people see.
 
-import { serviceTime } from './time';
+import { local, serviceTime } from './time';
 
 export interface StopTrip {
   trip: string;
@@ -53,6 +53,8 @@ export interface Departure {
   sched: number;
   live: boolean;
   cancelled: boolean;
+  /** The last trip of its line from this stop today (末班车); only said in the evening, see toEndOfDay. */
+  last?: boolean;
 }
 
 export type Candidate = StopTrip & { sched: number };
@@ -203,4 +205,37 @@ export function merge(cands: Candidate[], updates: Map<string, TripUpdate>, rout
     });
   }
   return out.sort((a, b) => a.at - b.at).slice(0, 30);
+}
+
+/**
+ * From six in the evening until four in the morning a stop's trips are asked for up to 28:00, the end of the service
+ * day, so the last trip of each line is known.
+ */
+export function toEndOfDay(now: number): boolean {
+  const h = local(now).h;
+  return h >= 18 || h < 4;
+}
+
+/** A line as the page groups departures: the route's number and where it goes, without its "via". */
+function lineKey(route: string, dest: string): string {
+  const m = /^(.+?)\s+via\s+.+$/i.exec(dest.trim());
+  return route + '|' + (m ? m[1] : dest);
+}
+
+/**
+ * The trips that are the last of their line from this stop (末班车), out of a stop's trips that run to the end of the
+ * service day. A trip AT reports cancelled is not the last one; nor is one that only lets people off.
+ */
+export function lastOfLines(trips: StopTrip[], updates: Map<string, TripUpdate>, routes: Map<string, RouteInfo>): Set<string> {
+  const latest = new Map<string, { trip: string; at: number }>();
+  for (const r of trips) {
+    if (r.pickup === 1) continue;
+    const rel = updates.get(r.trip)?.trip?.schedule_relationship;
+    if (rel === 3 || rel === 'CANCELED') continue;
+    const key = lineKey(routes.get(r.route)?.short ?? r.route.split('-')[0], headsign(r.headsign, r.tripHeadsign));
+    const at = serviceTime(r.date, r.time);
+    const seen = latest.get(key);
+    if (!seen || at > seen.at) latest.set(key, { trip: r.trip, at });
+  }
+  return new Set([...latest.values()].map((x) => x.trip));
 }

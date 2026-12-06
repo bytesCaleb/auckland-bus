@@ -16,11 +16,13 @@ wrote them.
 - `src/worker/`: the API. `/api/stops` passes AT's stop list straight through (cached 12 hours at the edge; parsing
   it there would overrun the free plan's CPU time, so the phone does). `/api/departures?code=&id=` merges the stop's
   timetable with live trip updates and the notices that affect it, shared for 30 seconds between everyone looking
-  at the same stop. `/api/trip?id=` gives one trip's stops with timetable times (cached for hours) and the latest stop
-  AT reports for it, also shared for 30 seconds. `/api/notices` lists what is happening across the region: trains and
-  ferries, and the bus changes AT itself calls Multiple Routes, in effect or starting within a week, the same title
-  for the same lines once, shared for five minutes. Each notice goes through DeepL once, a line at a time with street
-  and stop names kept in English, and the Chinese is kept in KV. `/api/plan?from=&to=` asks Transitous for routes
+  at the same stop; from six in the evening the stop's trips are asked for up to 28:00, the end of the service day,
+  so the last one of each line is marked (`last`, 末班车). `/api/trip?id=` gives one trip's stops with timetable
+  times (cached for hours) and the latest stop AT reports for it, also shared for 30 seconds. `/api/notices` lists
+  what is happening across the region: trains and ferries, and the bus changes AT itself calls Multiple Routes, in
+  effect or starting within a week, the same title for the same lines once, shared for five minutes. Each notice goes
+  through DeepL once, a line at a time with street and stop names kept in English, and the Chinese is kept in KV.
+  `/api/plan?from=&to=` asks Transitous for routes
   between two points in the region and keeps only those on AT's services, shared at the edge for a minute;
   `/api/places?q=&lang=` finds addresses and places by name through Transitous, in Chinese (or with `lang=en`, in
   English) where OpenStreetMap has it, kept a day. Requests to Transitous name the app and a contact address, as its
@@ -40,6 +42,10 @@ wrote them.
   only on the route pages (a phone without WebGL 2 goes without the map); `weather.ts` names Open-Meteo's weather
   codes. The phone fetches the weather from Open-Meteo itself, for a spot rounded to about a kilometre. Reminders only
   work while the page is open; it asks the phone to keep the screen on while one is set.
+- 收藏 (favourites, `src/client/favs.ts`): the star on a stop page keeps the stop, and on a line page the line at the
+  stop where it is boarded, its number and where it goes. Up to eight sit at the top of the home page, the lines in
+  one card a row each, the stops as cards; like everything else they stay in the phone's browser. The last one of a
+  line says 末班车 under its time, the one before it 末班 and when, and its line page 这是末班车.
 - Without a position (refused, slow, or not asked for yet, as often in WeChat) the home page and the notices show the
   stops near the phone's last known position, kept on the phone for 30 days, else the stops looked at last, else a
   few popular places (the notices page: the notices for the whole region); route search offers the last position as

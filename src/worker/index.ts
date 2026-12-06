@@ -1,4 +1,4 @@
-import { candidates, merge, parseRoutes, parseStopTrips, parseTripUpdates, type RouteInfo, type StopTrip, type TripUpdate } from './departures';
+import { candidates, lastOfLines, merge, parseRoutes, parseStopTrips, parseTripUpdates, toEndOfDay, type RouteInfo, type StopTrip, type TripUpdate } from './departures';
 import { citywide, fnv, parseAlerts, protect, relevant, splitLines, unprotect, type Alert } from './notices';
 import { parsePlaces, parsePlans, parseWalk } from './plans';
 import { refusal, type Refusal } from './quota';
@@ -176,13 +176,14 @@ async function departures(url: URL, env: Env, ctx: ExecutionContext): Promise<Re
   const cands = candidates(trips, now);
   const [routes, updates, alerts] = await Promise.all([routesOf(env), tripUpdates(env, cands.map((c) => c.trip)), alertsOf(env, now)]);
   const list = merge(cands, updates ?? new Map(), routes, now);
+  const lasts = toEndOfDay(now) ? lastOfLines(trips, updates ?? new Map(), routes) : null;
   const served = new Set(trips.map((t) => t.route));
   const notices = relevant(alerts, new Set([id, ...trips.map((t) => t.stop)]), served).slice(0, 6);
   const chinese = await toChinese(env, ctx, notices);
   const body = JSON.stringify({
     now,
     id,
-    departures: list,
+    departures: lasts ? list.map((d) => (lasts.has(d.trip) ? { ...d, last: true } : d)) : list,
     notices: notices.map((n, i) => ({
       id: n.id,
       effect: n.effect,
@@ -337,13 +338,14 @@ async function trip(url: URL, env: Env, ctx: ExecutionContext): Promise<Response
 }
 
 /**
- * The stop's trips from an hour ago to three hours ahead; after midnight, also yesterday's service, whose times run
- * past 24:00. Null when AT knows none of them (see departures()).
+ * The stop's trips from an hour ago to three hours ahead, and in the evening to 28:00, the end of the service day,
+ * so the last one of each line is known; after midnight, also yesterday's service, whose times run past 24:00. Null
+ * when AT knows none of them (see departures()).
  */
 async function stopTrips(env: Env, id: string, now: number): Promise<StopTrip[] | null> {
   const t = local(now);
-  const windows: Array<[string, number, number]> = [[ymd(t), Math.max(0, t.h - 1), 4]];
-  if (t.h < 4) windows.push([ymd(local(now - 86_400_000)), 23, t.h + 4]);
+  const windows: Array<[string, number, number]> = [[ymd(t), Math.max(0, t.h - 1), t.h >= 18 ? 29 - t.h : 4]];
+  if (t.h < 4) windows.push([ymd(local(now - 86_400_000)), 23, Math.max(5, t.h + 4)]);
   const responses = await Promise.all(
     windows.map(([date, hour, range]) =>
       at(env, '/gtfs/v3/stops/' + encodeURIComponent(id) + '/stoptrips?filter[date]=' + date + '&filter[start_hour]=' + hour + '&filter[hour_range]=' + range, 600),

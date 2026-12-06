@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { POPULAR, build, nearby, normalize, pack, placeStops, search, type Place } from '../src/client/stops';
 import placesData from '../src/client/places.json';
-import { candidates, merge, tidy, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
+import { candidates, lastOfLines, merge, tidy, toEndOfDay, type RouteInfo, type StopTrip, type TripUpdate } from '../src/worker/departures';
+import { favLine, parseFavs, toggleFav, type Fav } from '../src/client/favs';
 import { citywide, parseAlerts, protect, relevant, splitLines, unprotect } from '../src/worker/notices';
 import { byLine, following, gist, heading, lineTags, noticeKind, sign, tidyTitle } from '../src/client/board';
 import { parsePlaces, parsePlans, parseWalk } from '../src/worker/plans';
@@ -669,6 +670,60 @@ check('外观 set to 深色 uses the same colours as a phone set to dark', () =>
   const phone = block(':root:not([data-theme="light"]) {');
   assert.ok(phone.length > 200);
   assert.equal(block(':root[data-theme="dark"] {'), phone);
+});
+
+check('末班车: the last trip of each line from a stop, a cancelled one passed over, one that only lets people off left out', () => {
+  const r = (trip: string, route: string, time: string, sign = 'BOTANY', pickup = 0): StopTrip => ({
+    trip,
+    route,
+    stop: '6779-150cf64f',
+    seq: 25,
+    date: '2026-12-07',
+    time,
+    pickup,
+    headsign: sign,
+    tripHeadsign: '',
+  });
+  const routes = new Map<string, RouteInfo>([
+    ['35-202', { short: '35', type: 3, color: null }],
+    ['31-202', { short: '31', type: 3, color: null }],
+  ]);
+  const list = [
+    r('a', '35-202', '22:52:00'),
+    r('b', '35-202', '24:22:00'),
+    r('c', '35-202', '24:40:00', 'BOTANY', 1),
+    r('d', '31-202', '23:36:00', 'Botany via Otara'),
+    r('e', '31-202', '24:06:00', 'BOTANY VIA OTARA'),
+    r('f', '35-202', '23:30:00', 'MANUKAU'),
+  ];
+  assert.deepEqual([...lastOfLines(list, new Map(), routes)].sort(), ['b', 'e', 'f']);
+  const cancelled = new Map<string, TripUpdate>([['b', { trip: { trip_id: 'b', schedule_relationship: 3 } }]]);
+  assert.deepEqual([...lastOfLines(list, cancelled, routes)].sort(), ['a', 'e', 'f']);
+  assert.equal(toEndOfDay(serviceTime('2026-12-07', '17:59:00')), false);
+  assert.equal(toEndOfDay(serviceTime('2026-12-07', '18:00:00')), true);
+  assert.equal(toEndOfDay(serviceTime('2026-12-07', '27:59:00')), true);
+  assert.equal(toEndOfDay(serviceTime('2026-12-07', '28:00:00')), false);
+});
+
+check('收藏: kept once, at most eight, and a kept line found again when its sign reads differently', () => {
+  const stop: Fav = { code: '6779', name: 'Botany Secondary College' };
+  const line: Fav = { code: '6779', name: 'Botany Secondary College', route: '35', dest: 'Botany', color: null };
+  const one = toggleFav([], stop);
+  assert.equal(one.did, 'added');
+  const two = toggleFav(one.list, line);
+  assert.deepEqual(two.list.map((f) => f.route ?? ''), ['', '35']);
+  assert.deepEqual(toggleFav(two.list, { ...line }), { list: [stop], did: 'removed' });
+  const full = Array.from({ length: 8 }, (_, i): Fav => ({ code: String(1000 + i), name: 'Stop' }));
+  assert.equal(toggleFav(full, stop).did, 'full');
+  assert.deepEqual(parseFavs([stop, stop, { code: 'x', name: 'bad' }, null, line, { code: '1', name: 'n', route: '70' }]), [stop, line, { code: '1', name: 'n' }]);
+  const lines = [
+    { route: '35', dest: 'Botany' },
+    { route: '35', dest: 'Manukau' },
+    { route: '31', dest: 'Botany' },
+  ];
+  assert.equal(favLine(line, lines), lines[0]);
+  assert.equal(favLine({ ...line, route: '31', dest: 'Botany Town Centre' }, lines), lines[2]);
+  assert.equal(favLine({ ...line, dest: 'Ellerslie' }, lines), undefined);
 });
 
 check('AT turning calls away: a used-up week, too many at once, a key it does not take', () => {

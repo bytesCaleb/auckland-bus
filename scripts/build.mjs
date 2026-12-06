@@ -13,7 +13,7 @@ const ICONS = [
   'cloud-rain', 'cloud-sun-rain', 'cloud-moon-rain', 'cloud-snow', 'cloud-lightning', 'cloud-hail',
   'route', 'footprints', 'navigation', 'arrow-down-up', 'house', 'briefcase', 'school', 'hospital', 'shopping-basket', 'shopping-bag',
   'history', 'trash-2', 'pencil', 'flag', 'graduation-cap', 'info', 'code', 'mail', 'map', 'map-pinned', 'plane', 'landmark', 'utensils',
-  'church', 'languages', 'sun-moon',
+  'church', 'languages', 'sun-moon', 'star',
 ];
 const ACCENT = '#0e826b';
 

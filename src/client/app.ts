@@ -4,7 +4,8 @@ import { boardAndDest, choices, inAuckland, minutes, oneFirst, ordered, ridden, 
 import { POPULAR, build, metres, nearby, pack, placeStops, search, type Packed, type Place, type Stop } from './stops';
 import { IMPLIED, due, eta, finished, progress, staleness, stripRows, type AlertKey, type Progress, type Row, type TripData, type WatchState } from './trip';
 import { sky } from './weather';
-import { byLine, following, gist, heading, lineTags, noticeKind, tidyTitle, type Line } from './board';
+import { byLine, following, gist, heading, lineTags, noticeKind, sign, tidyTitle, type Line } from './board';
+import { MAX_FAVS, favLine, parseFavs, toggleFav, type Fav } from './favs';
 import { langChoice, list, locale, lookChoice, saveLang, saveLook, showChinese, t as tr, tx, type LangChoice, type Look } from './i18n';
 
 interface Departure {
@@ -21,6 +22,8 @@ interface Departure {
   sched: number;
   live: boolean;
   cancelled: boolean;
+  /** The last one of its line from this stop today (末班车). */
+  last?: boolean;
 }
 
 interface Notice {
@@ -200,6 +203,7 @@ const DESTS_KEY = 'akl-bus-dests';
 const FORM_KEY = 'akl-bus-form';
 const PLANS_KEY = 'akl-bus-plans';
 const JOURNEY_KEY = 'akl-bus-journey';
+const FAVS_KEY = 'akl-bus-favs';
 const SOURCE = 'https://github.com/bytesCaleb/auckland-bus';
 const CONTACT = 'bus@sawdustmath.com';
 /** The names a place can be kept under, with their icons; any other place keeps its own name. */
@@ -624,6 +628,7 @@ function afterStops(): void {
   ready = true;
   if (view.v === 'home') {
     paintResults();
+    paintFavs();
     paintNear();
     paintRecent();
   } else if (view.v === 'place') {
@@ -727,13 +732,15 @@ function etaHtml(d: Departure, now: number, pulse: boolean): string {
 /**
  * One line at a stop: where it goes and how its next departure is doing, that departure large and the one after it
  * small, said to be cancelled when it is. A cancelled first one stays, in orange, beside when the next one that runs
- * comes; the row opens the next one that runs.
+ * comes; the row opens the next one that runs. Under the large time, where the one after it goes, the last one of
+ * the day says so (末班车), or the one after it when that is the last (末班 …). A kept line (收藏) names its stop, at.
  */
-function lineRow(line: Line<Departure>, now: number, viewed: string, tag: string, pulse: boolean): string {
+function lineRow(line: Line<Departure>, now: number, viewed: string, tag: string, pulse: boolean, at = ''): string {
   const first = line.deps[0];
   const next = following(line);
   const open = first.cancelled ? next : first;
   const bits: string[] = [];
+  if (at) bits.push(esc(at));
   if (tag) bits.push('<span class="dtag">' + icon('triangle-alert') + esc(tag) + '</span>');
   bits.push(first.cancelled ? clock(first.sched) : statusOf(first));
   const pf = platformOf(first.stop, viewed);
@@ -741,10 +748,12 @@ function lineRow(line: Line<Departure>, now: number, viewed: string, tag: string
   if (line.via) bits.push(tr('经 {via}', { via: esc(line.via) }));
   const after = first.cancelled ? next : line.deps[1];
   let then = '';
-  if (after?.cancelled) then = '<span class="eta-next off">' + tr('下一班已取消') + '</span>';
+  if (first.last && !first.cancelled) then = '<span class="eta-next last">' + tr('末班车') + '</span>';
+  else if (after?.cancelled) then = '<span class="eta-next off">' + tr('下一班已取消') + '</span>';
   else if (after) {
     const mins = Math.round((after.at - now) / MINUTE);
-    then = '<span class="eta-next">' + tr('下一班 {x}', { x: mins <= 0 ? tr(after.first ? '即将发车' : '即将到站') : mins < 60 ? tr('{n} 分钟', { n: mins }) : clock(after.at) }) + '</span>';
+    const x = mins <= 0 ? tr(after.first ? '即将发车' : '即将到站') : mins < 60 ? tr('{n} 分钟', { n: mins }) : clock(after.at);
+    then = after.last ? '<span class="eta-next last">' + tr('末班 {x}', { x }) + '</span>' : '<span class="eta-next">' + tr('下一班 {x}', { x }) + '</span>';
   }
   const inner =
     chip(first.route, first.color) +
@@ -1042,7 +1051,7 @@ function renderHome(): void {
     '<button type="button" class="clear" id="clear" aria-label="' + tr('清除') + '" hidden>' + icon('x') + '</button></label>' +
     '<a class="band-btn" href="/n">' + icon('megaphone', 'n') + '<span>' + tr('公告') + '</span><i class="dot" id="ndot" hidden></i></a>' +
     '<button type="button" class="cancel" id="cancel">' + tr('取消') + '</button></div></header>' +
-    '<div class="page"><div id="lists"><nav class="seg" role="tablist">' + segButton('near', tr('附近站点')) + segButton('recent', tr('最近看过')) + '</nav>' +
+    '<div class="page"><div id="lists"><section id="favs"></section><nav class="seg" role="tablist">' + segButton('near', tr('附近站点')) + segButton('recent', tr('最近看过')) + '</nav>' +
     '<section id="near"' + (seg === 'near' ? '' : ' hidden') + '><div id="near-head"></div><div id="near-body"></div></section><section id="recent"' +
     (seg === 'recent' ? '' : ' hidden') + '></section></div>' +
     '<section id="results" hidden></section></div>';
@@ -1081,6 +1090,7 @@ function renderHome(): void {
   });
   setSearching(!!query);
   paintWeather();
+  paintFavs();
   paintNear();
   paintRecent();
   paintNoticeDot();
@@ -1294,15 +1304,20 @@ function paintCard(code: string): void {
   for (const box of Array.from(document.querySelectorAll<HTMLElement>('.sc-deps'))) if (box.dataset.deps === code) patchRows(box, cardRows(code));
 }
 
-/** The stops drawn as cards on the home page: the nearby ones, and the recent ones while their tab is open. */
+/**
+ * The stops whose departures the home page shows: the kept ones (收藏), the nearby ones, and the recent ones while
+ * their tab is open.
+ */
 let recentCards: string[] = [];
 
 function cardCodes(): string[] {
-  return [...new Set([...homeCodes, ...(view.v === 'home' && seg === 'recent' ? recentCards : [])])];
+  const home = view.v === 'home';
+  return [...new Set([...(home ? favs().map((f) => f.code) : []), ...homeCodes, ...(home && seg === 'recent' ? recentCards : [])])];
 }
 
 function paintCards(): void {
   for (const code of cardCodes()) paintCard(code);
+  if (view.v === 'home') paintFavLines();
 }
 
 async function refreshHome(manual: boolean): Promise<void> {
@@ -1314,10 +1329,124 @@ async function refreshHome(manual: boolean): Promise<void> {
       fillDirection(code);
     }),
   );
+  paintFavLines();
   // The nearby cards waited as placeholders for these departures (see nearWait).
   if (nearWait && view.v === 'home' && !unknownCards(homeCodes)) paintNear();
   if (recentWait && view.v === 'home' && !unknownCards(recentCards)) paintRecent();
   paintNoticeDot();
+}
+
+// ---- 收藏: stops and lines kept at the top of the home page, with a star on the stop and line pages
+
+function favs(): Fav[] {
+  return parseFavs(readJson<unknown>(FAVS_KEY));
+}
+
+function saveFavs(list: Fav[]): void {
+  write(FAVS_KEY, list.length ? JSON.stringify(list) : null);
+}
+
+/** Above the nearby stops: the kept lines together in one card, a row each, then each kept stop as a card. */
+function paintFavs(): void {
+  const box = document.getElementById('favs');
+  if (!box) return;
+  const list = favs();
+  const kept = list.filter((f) => !f.route);
+  const html = list.length
+    ? '<div class="gt">' + tr('收藏') + '</div>' +
+      (list.some((f) => f.route) ? '<section class="card"><div id="fav-lines"></div></section>' : '') +
+      kept
+        .map((f) => {
+          const s = ready ? byCode.get(f.code) : undefined;
+          return s ? stopCard(s, undefined) : skeletonCard(f.code);
+        })
+        .join('')
+    : '';
+  if (setHtml(box, html)) fadeIn(box, 'f');
+  paintFavLines();
+}
+
+function paintFavLines(): void {
+  const box = document.getElementById('fav-lines');
+  if (box) patchRows(box, favLineRows());
+}
+
+/** A kept line as a row like a stop card's, with its stop's name; it opens the next one, or the stop when none comes. */
+function favLineRows(): Array<[string, string]> {
+  return favs()
+    .filter((f) => f.route)
+    .map((f): [string, string] => {
+      const key = f.code + '|' + f.route + '|' + f.dest;
+      const b = boards.get(f.code);
+      if (!b || (!b.data && !b.failed)) return [key, skeletonDeps(1)];
+      const name = byCode.get(f.code)?.name ?? f.name;
+      if (b.data) {
+        const now = Date.now() + b.skew;
+        const line = favLine(f, byLine(upcoming(b, now)));
+        if (line) return [key, lineRow(line, now, b.data.id, '', false, name)];
+      }
+      const why = tr(b.data ? '接下来两小时没有车' : '暂时取不到数据');
+      return [
+        key,
+        '<a class="dep" href="/s/' + esc(f.code) + '">' + chip(f.route ?? '', f.color ?? null) +
+          '<span class="dest"><span class="to">' + tr('往 {dest}', { dest: esc(f.dest ?? '') }) + '</span><span class="note"><span class="bit">' + esc(name) +
+          '</span><span class="bit">' + why + '</span></span></span></a>',
+      ];
+    });
+}
+
+/** What the star on this page keeps: the stop, or on a line page the line at the stop where it is boarded. */
+function favHere(): Fav | null {
+  if (view.v === 'stop') return { code: stopCode, name: byCode.get(stopCode)?.name ?? tr('站号 {code}', { code: stopCode }) };
+  const tp = tripPage;
+  const e = tp ? trips.get(tp.trip) : undefined;
+  if (view.v !== 'trip' || !tp || !e) return null;
+  const at = e.data.stops.find((s) => s.seq === tp.seq);
+  if (!at) return null;
+  const info = stopInfo(at.id);
+  // Where it goes as the stop's own sign says, which is what the stop's rows are grouped by.
+  const d = tp.board?.data?.departures.find((x) => x.trip === tp.trip);
+  const dest = d ? sign(d.dest, d.via).dest : sign(e.data.dest, e.data.via).dest;
+  return { code: info.code, name: info.name, route: e.data.route, dest, color: e.data.color };
+}
+
+/** The kept one this page's star stands for. A line is the same line by its stop and number, whatever its sign says. */
+function keptHere(f: Fav): Fav | undefined {
+  return favs().find((x) => x.code === f.code && (x.route ?? '') === (f.route ?? ''));
+}
+
+function starButton(): string {
+  return '<button type="button" class="nav-btn act star" id="fav" aria-pressed="false" aria-label="' + tr('收藏') + '" disabled>' + icon('star') + '</button>';
+}
+
+function paintStar(): void {
+  const b = document.getElementById('fav') as HTMLButtonElement | null;
+  if (!b) return;
+  const f = favHere();
+  const on = !!f && !!keptHere(f);
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.disabled = !f;
+}
+
+function toggleStar(): void {
+  const f = favHere();
+  if (!f) return;
+  const before = favs();
+  const r = toggleFav(before, keptHere(f) ?? f);
+  if (r.did === 'full') {
+    toast(tr('最多收藏 {n} 个', { n: MAX_FAVS }));
+    return;
+  }
+  saveFavs(r.list);
+  paintStar();
+  if (r.did === 'added') toast(tr('已收藏，在首页最上面'));
+  else {
+    toastUndo(tr('已取消收藏'), () => {
+      saveFavs(before);
+      paintStar();
+    });
+  }
 }
 
 /** The stops looked at last: the first three as cards with their next departures, the rest as rows. */
@@ -1633,12 +1762,13 @@ function renderStop(code: string): void {
   // As many rows as the stop had last time; the departures' notices come below them.
   const rows = Math.min(Math.max(counts().get(code) ?? 6, 1), 8);
   root.innerHTML =
-    header('<span id="ttl-text"></span>', REFRESH) +
+    header('<span id="ttl-text"></span>', starButton() + REFRESH) +
     '<section class="top"><div class="top-in subrow"><p class="sub one" id="sub"></p><button type="button" class="nlink" id="nlink" data-jump="notices" hidden></button></div></section>' +
     '<div class="page"><section class="card"><div class="dep-head"><span id="dep-n"><span class="sk"></span></span><span id="dep-upd"></span></div>' +
     '<div id="deps">' + skeletonDeps(rows) + '</div></section><section class="card" id="notices" hidden></section></div>';
   paintStopHead();
   paintStop();
+  paintStar();
   void loadStop(false);
   every(30_000, () => {
     if (!document.hidden && Date.now() - lastInput < 10 * MINUTE) void loadStop(false);
@@ -1667,6 +1797,7 @@ function paintStopHead(): void {
   const title = s ? s.name : tr('站号 {code}', { code });
   document.title = title + ' · ' + APP;
   setText('ttl-text', title);
+  paintStar();
   const sub = document.getElementById('sub');
   if (!sub) return;
   const bits: string[] = [];
@@ -1734,7 +1865,7 @@ function renderTrip(v: TripView): void {
   // This page says what a reminder's banner about the trip says.
   if (bannerTarget?.v === 'trip' && bannerTarget.trip === v.trip) hideBanner();
   root.innerHTML =
-    header('<span class="chip sk-chip" id="t-chip"></span><span class="roll" id="t-dest"></span>', REFRESH) +
+    header('<span class="chip sk-chip" id="t-chip"></span><span class="roll" id="t-dest"></span>', starButton() + REFRESH) +
     '<section class="top"><div class="top-in" id="t-top">' + (v.dest === null ? waitTop() : rideTop()) + '</div></section>' +
     '<div class="page"><section class="card" id="t-card"><div class="strip-head"><span id="s-left"></span><span id="s-upd"></span></div>' +
     '<div class="strip" id="strip">' + skeletonStrip(10) + '</div></section></div>' +
@@ -1878,6 +2009,7 @@ function paintTrip(first = false): void {
   if (c?.classList.contains('sk-chip')) c.outerHTML = chip(t.route, t.color, 't-chip');
   roll('t-dest', tr('往 {dest}', { dest: t.dest }));
   document.title = lineName(t.route, t.type) + ' ' + tr('往 {dest}', { dest: t.dest }) + ' · ' + APP;
+  paintStar();
   if (dest < 0) paintWait(t, p, board, now);
   else paintRide(t, p, board, dest, now);
   paintStrip(t, p, board, dest, e.fetched, now);
@@ -1925,19 +2057,22 @@ function paintWait(t: TripData, p: Progress, board: number, now: number): void {
   roll('w-num', num);
   roll('w-unit', unit);
   roll('w-left', left);
-  roll('w-next', nextOne(t, p, board, now));
+  const next = nextOne(t, p, board, now);
+  roll('w-next', next.text);
+  document.getElementById('w-next')?.classList.toggle('hot', next.last);
 }
 
-/** The next vehicle on the same route after this one, from the stop's departures. */
-function nextOne(t: TripData, p: Progress, board: number, now: number): string {
+/** The next vehicle on the same route after this one, from the stop's departures; or that this is the last one. */
+function nextOne(t: TripData, p: Progress, board: number, now: number): { text: string; last: boolean } {
   const b = tripPage?.board;
-  if (!b?.data) return '';
+  if (!b?.data) return { text: '', last: false };
+  if (b.data.departures.some((d) => d.trip === t.trip && d.last)) return { text: tr('这是末班车'), last: true };
   const mine = eta(t, p, board, now);
   const later = b.data.departures.filter((d) => d.trip !== t.trip && !d.cancelled && d.route === t.route && d.at > mine + 30_000);
   const n = later.find((d) => d.dest === t.dest) ?? later[0];
-  if (!n) return '';
+  if (!n) return { text: '', last: false };
   const mins = Math.round((n.at - (Date.now() + b.skew)) / MINUTE);
-  return mins >= 60 ? tr('下一辆 {time}', { time: clock(n.at) }) : tr('下一辆约 {n} 分钟', { n: Math.max(1, mins) });
+  return { text: mins >= 60 ? tr('下一辆 {time}', { time: clock(n.at) }) : tr('下一辆约 {n} 分钟', { n: Math.max(1, mins) }), last: false };
 }
 
 function maybeDeps(): void {
@@ -4458,6 +4593,7 @@ function routeClick(target: Element): boolean {
     const to = form.to;
     if (to) go({ v: 'plans', from: endKey(form.from), to: endKey(to) });
   } else if (id === 'manage-saved') openManage();
+  else if (id === 'fav') toggleStar();
   else if (id === 'lang') openChoices(tr('语言'), 'data-lang', LANGS.map((x) => [x[0], langName(x[0])]), langChoice());
   else if (id === 'look') openChoices(tr('外观'), 'data-look', LOOKS.map((x) => [x[0], tr(x[1])]), lookChoice());
   else if (id === 'remind') void remindFirstRide();
